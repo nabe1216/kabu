@@ -377,6 +377,62 @@
       "price": 5298.0,
       "amount": 529800.0,
       "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-01",
+      "action": "SELL",
+      "code": "1306",
+      "name": "TOPIX連動ETF（待機資金）",
+      "tier": "-",
+      "qty": 499,
+      "price": 411.0,
+      "amount": 205089.0,
+      "buy_price": 410.9105,
+      "buy_date": "2026-11-11",
+      "holding_days": 20,
+      "realized_pl": -160.42850000000726,
+      "realized_pl_pct": -0.08,
+      "tax": -33,
+      "reason": "買い付けの資金に充てる（待機資金の1306を売る）"
+    },
+    {
+      "date": "2026-12-01",
+      "action": "BUY",
+      "code": "5970",
+      "name": "ジーテクト",
+      "tier": "B",
+      "qty": 100,
+      "price": 2050.0,
+      "amount": 205000.0,
+      "reason": "配当で買い増し（目標の大きさまで）"
+    },
+    {
+      "date": "2026-12-01",
+      "action": "SELL",
+      "code": "1306",
+      "name": "TOPIX連動ETF（待機資金）",
+      "tier": "-",
+      "qty": 216,
+      "price": 411.0,
+      "amount": 88776.0,
+      "buy_price": 410.9105,
+      "buy_date": "2026-11-11",
+      "holding_days": 20,
+      "realized_pl": -69.44400000000314,
+      "realized_pl_pct": -0.08,
+      "tax": -14,
+      "reason": "買い付けの資金に充てる（待機資金の1306を売る）"
+    },
+    {
+      "date": "2026-12-01",
+      "action": "BUY",
+      "code": "8600",
+      "name": "トモニホールディングス",
+      "tier": "B",
+      "qty": 100,
+      "price": 889.0,
+      "amount": 88900.0,
+      "reason": "配当で買い増し（目標の大きさまで）"
     }
   ],
   "daily_snapshots": [
@@ -1647,6 +1703,18 @@
       "realized_pl": 348144.6039999999,
       "dividend_total": 153434,
       "tax_paid": 109841,
+      "holdings_count": 20
+    },
+    {
+      "date": "2026-12-01",
+      "cash": 437.8680000000022,
+      "holdings_value": 10013600.0,
+      "etf_value": 570057.0,
+      "total_value": 10584094.868,
+      "unrealized_pl": 153300.00000000003,
+      "realized_pl": 347914.7314999999,
+      "dividend_total": 153434,
+      "tax_paid": 109794,
       "holdings_count": 20
     }
   ],
