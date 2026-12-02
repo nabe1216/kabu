@@ -1,0 +1,151 @@
+{
+  "trades": [
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "5970",
+      "name": "ジーテクト",
+      "tier": "B",
+      "qty": 200,
+      "price": 2081.0,
+      "amount": 416200.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "8600",
+      "name": "トモニホールディングス",
+      "tier": "B",
+      "qty": 400,
+      "price": 910.0,
+      "amount": 364000.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "6209",
+      "name": "リケンＮＰＲ",
+      "tier": "B",
+      "qty": 100,
+      "price": 3690.0,
+      "amount": 369000.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "2292",
+      "name": "Ｓ　Ｆｏｏｄｓ",
+      "tier": "B",
+      "qty": 100,
+      "price": 2724.0,
+      "amount": 272400.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "2733",
+      "name": "あらた",
+      "tier": "B",
+      "qty": 100,
+      "price": 2534.0,
+      "amount": 253400.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "7322",
+      "name": "三十三フィナンシャルグループ",
+      "tier": "B",
+      "qty": 200,
+      "price": 1621.0,
+      "amount": 324200.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "4516",
+      "name": "日本新薬",
+      "tier": "B",
+      "qty": 100,
+      "price": 3215.0,
+      "amount": 321500.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "9543",
+      "name": "静岡ガス",
+      "tier": "B",
+      "qty": 300,
+      "price": 1437.0,
+      "amount": 431100.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "2270",
+      "name": "雪印メグミルク",
+      "tier": "B",
+      "qty": 100,
+      "price": 3250.0,
+      "amount": 325000.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "8336",
+      "name": "武蔵野銀行",
+      "tier": "B",
+      "qty": 100,
+      "price": 2427.0,
+      "amount": 242700.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "4008",
+      "name": "住友精化",
+      "tier": "B",
+      "qty": 300,
+      "price": 1365.0,
+      "amount": 409500.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "1306",
+      "name": "TOPIX連動ETF（待機資金）",
+      "tier": "-",
+      "qty": 14966,
+      "price": 411.9,
+      "amount": 6164495.399999999,
+      "reason": "待機中の現金を1306で持つ"
+    }
+  ],
+  "daily_snapshots": [
+    {
+      "date": "2026-12-02",
+      "cash": 100340.10460000113,
+      "holdings_value": 3710000.0,
+      "etf_value": 6164495.399999999,
+      "total_value": 9974835.5046,
+      "unrealized_pl": -19000.0,
+      "realized_pl": 0,
+      "dividend_total": 0,
+      "tax_paid": 0,
+      "holdings_count": 11
+    }
+  ],
+  "dividends": []
+}

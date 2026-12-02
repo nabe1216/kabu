@@ -1,0 +1,228 @@
+{
+  "trades": [
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "8593",
+      "name": "三菱ＨＣキャピタル",
+      "tier": "S",
+      "qty": 600,
+      "price": 1288.0,
+      "amount": 772800.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "8725",
+      "name": "ＭＳ＆ＡＤインシュアランスグループホールディングス",
+      "tier": "S",
+      "qty": 100,
+      "price": 5520.0,
+      "amount": 552000.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "8306",
+      "name": "三菱ＵＦＪフィナンシャル・グループ",
+      "tier": "S",
+      "qty": 200,
+      "price": 3344.0,
+      "amount": 668800.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "3231",
+      "name": "野村不動産ホールディングス",
+      "tier": "A",
+      "qty": 700,
+      "price": 887.9,
+      "amount": 621530.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "1719",
+      "name": "安藤・間",
+      "tier": "A",
+      "qty": 300,
+      "price": 1812.5,
+      "amount": 543750.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "4041",
+      "name": "日本曹達",
+      "tier": "A",
+      "qty": 100,
+      "price": 3940.0,
+      "amount": 394000.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "3289",
+      "name": "東急不動産ホールディングス",
+      "tier": "A",
+      "qty": 500,
+      "price": 1174.5,
+      "amount": 587250.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "1928",
+      "name": "積水ハウス",
+      "tier": "A",
+      "qty": 100,
+      "price": 3414.0,
+      "amount": 341400.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "5929",
+      "name": "三和ホールディングス",
+      "tier": "A",
+      "qty": 100,
+      "price": 4046.0,
+      "amount": 404600.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "4540",
+      "name": "ツムラ",
+      "tier": "A",
+      "qty": 100,
+      "price": 3900.0,
+      "amount": 390000.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "4633",
+      "name": "サカタインクス",
+      "tier": "A",
+      "qty": 200,
+      "price": 2486.0,
+      "amount": 497200.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "8473",
+      "name": "ＳＢＩホールディングス",
+      "tier": "A",
+      "qty": 200,
+      "price": 2812.0,
+      "amount": 562400.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "8439",
+      "name": "東京センチュリー",
+      "tier": "A",
+      "qty": 200,
+      "price": 2635.5,
+      "amount": 527100.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "8750",
+      "name": "第一ライフグループ",
+      "tier": "A",
+      "qty": 300,
+      "price": 1870.0,
+      "amount": 561000.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "7164",
+      "name": "全国保証",
+      "tier": "A",
+      "qty": 200,
+      "price": 3200.0,
+      "amount": 640000.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "5105",
+      "name": "ＴＯＹＯ　ＴＩＲＥ",
+      "tier": "A",
+      "qty": 100,
+      "price": 4015.0,
+      "amount": 401500.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "6902",
+      "name": "デンソー",
+      "tier": "A",
+      "qty": 300,
+      "price": 1965.5,
+      "amount": 589650.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "7458",
+      "name": "第一興商",
+      "tier": "A",
+      "qty": 300,
+      "price": 1793.0,
+      "amount": 537900.0,
+      "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-02",
+      "action": "BUY",
+      "code": "1306",
+      "name": "TOPIX連動ETF（待機資金）",
+      "tier": "-",
+      "qty": 744,
+      "price": 411.9,
+      "amount": 306453.6,
+      "reason": "待機中の現金を1306で持つ"
+    }
+  ],
+  "daily_snapshots": [
+    {
+      "date": "2026-12-02",
+      "cash": 100359.94640000007,
+      "holdings_value": 9550700.0,
+      "etf_value": 306453.6,
+      "total_value": 9957513.5464,
+      "unrealized_pl": -42179.999999999985,
+      "realized_pl": 0,
+      "dividend_total": 0,
+      "tax_paid": 0,
+      "holdings_count": 18
+    }
+  ],
+  "dividends": []
+}
