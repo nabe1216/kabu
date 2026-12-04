@@ -219,6 +219,34 @@
       "price": 411.9,
       "amount": 2856114.5999999996,
       "reason": "待機中の現金を1306で持つ"
+    },
+    {
+      "date": "2026-12-04",
+      "action": "SELL",
+      "code": "1306",
+      "name": "TOPIX連動ETF（待機資金）",
+      "tier": "-",
+      "qty": 537,
+      "price": 411.2,
+      "amount": 220814.4,
+      "buy_price": 412.3118999999999,
+      "buy_date": "2026-12-02",
+      "holding_days": 2,
+      "realized_pl": -817.9046999999691,
+      "realized_pl_pct": -0.37,
+      "tax": 0,
+      "reason": "買い付けの資金に充てる（待機資金の1306を売る）"
+    },
+    {
+      "date": "2026-12-04",
+      "action": "BUY",
+      "code": "3148",
+      "name": "クリエイトＳＤホールディングス",
+      "tier": "B",
+      "qty": 100,
+      "price": 3200.0,
+      "amount": 320000.0,
+      "reason": "BUY_SIGNAL"
     }
   ],
   "daily_snapshots": [
@@ -245,6 +273,18 @@
       "dividend_total": 0,
       "tax_paid": 0,
       "holdings_count": 19
+    },
+    {
+      "date": "2026-12-04",
+      "cash": 672.8710000003921,
+      "holdings_value": 7398200.0,
+      "etf_value": 2630446.4,
+      "total_value": 10029319.271,
+      "unrealized_pl": 37250.0,
+      "realized_pl": -817.9046999999691,
+      "dividend_total": 0,
+      "tax_paid": 0,
+      "holdings_count": 20
     }
   ],
   "dividends": []
