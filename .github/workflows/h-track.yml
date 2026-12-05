@@ -50,22 +50,28 @@ jobs:
             wide-lab-cache-v2-
 
       - name: 取り足して記録を作り直す
+        id: run
         env:
           J_QUANTS_API_KEY: ${{ secrets.J_QUANTS_API_KEY }}
           WIDE_YEARS: "9"
           PYTHONUNBUFFERED: "1"
         run: |
           set -o pipefail
-          python wide_lab.py --mode htrack 2>&1 | tee run.log
+          rc=0
+          python wide_lab.py --mode htrack 2>&1 | tee run.log || rc=$?
+          # 9年分がそろっていないキャッシュ（wide-lab の fetch の途中で保存されたもの）は、h-track の名前で保存しない。
+          # 保存すると、次の回から wide-lab のそろったキャッシュより先に読み込まれ、止まったままになる（2026年12月5日に追加）
+          if grep -q "9年分のキャッシュがありません" run.log; then echo "incomplete=1" >> "$GITHUB_OUTPUT"; fi
           {
             echo "## h-track（ヘムの H3・H0 の並走記録）"
             echo '```'
             tail -c 20000 run.log
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
 
       - name: キャッシュを保存
-        if: ${{ always() && hashFiles(env.CACHE_PATH) != '' }}
+        if: ${{ always() && hashFiles(env.CACHE_PATH) != '' && steps.run.outputs.incomplete != '1' }}
         uses: actions/cache/save@v4
         with:
           path: ${{ env.CACHE_PATH }}
