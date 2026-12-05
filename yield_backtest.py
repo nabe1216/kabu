@@ -2366,6 +2366,9 @@ AU_ROWS = (("M", "au_m"), ("P0", "au_p0"), ("M_pit", "au_mpit"), ("M_old", "au_m
 # ── note の決まりを、まとめて1本で動かす（2026年12月6日に追加。計画は note_rule_plan_2026-12-06。結果を見る前に決めたもの）──
 #   データ・約定・配当・税は au_m と同じ（翌営業日の始値・実績の配当・3か月後に入金・損は配当と相殺）。決まりの部分だけ note に替える
 NOTE_SCALES = {"TOPIX Core30", "TOPIX Large70", "TOPIX Mid400"}
+# 2026年12月6日：JPX「株価平均・株式平均利回り」の単純平均利回り（5-1の月次。2022年3月までは市場第一部、それ以降はプライム）。
+#   市場の平均利回りの写し方（配当の合計÷株価の合計）を確かめるためだけに使う（判定には使わない）
+JPX_SIMPLE_YIELD = {"2019-12": 1.88, "2022-03": 1.91, "2025-10": 2.31, "2026-10": 2.24}
 NOTE_BASE = dict(drop=("measure",), entry=[0], cross=True,
                  exec_next=True, div_pay_lag=3, div_entitle_start=True, int_col="div_int_share_fix", div_actual=True,
                  tax_div_offset=True,
@@ -2391,6 +2394,8 @@ VARIANTS.update({
                       **dict(NOTE_BASE, note_topup=False, note_trim=None, topup=True,
                              rebalance={"months": [6, 12], "band": 0.25}, harvest={"month": 12, "min_loss": 0.02})),
     "nt_a": _lab_rule("NA N＋1社の目標を毎年12月に総資産÷10で計算し直す", **dict(NOTE_BASE, note_reset_month=12)),
+    # 2026年12月6日（2回目）：参考。株は買わず、入れたお金をすべて1306に置く（1306の値上がりには毎月税をかける形なので、持ち続けた場合より少し低く出る）
+    "nt_b": _lab_rule("B 1306だけ（参考。株は買わない）", **dict(NOTE_BASE, uni_col="n_none", etf_idle={"keep": 0, "min": 1})),
 })
 NT_ROWS = (("NU", "nt_u", "範囲を本番と同じに"), ("NS", "nt_s", "条件を本番と同じに"), ("NT", "nt_t", "順番を本番と同じに"),
            ("NC", "nt_c", "銘柄数と金額を本番と同じに"), ("NX", "nt_x", "売りを本番と同じに"), ("NE", "nt_e", "余りを1306に"),
@@ -10638,11 +10643,18 @@ def add_note_columns(store: dict, panel: pd.DataFrame) -> pd.DataFrame:
     st_all = store.get("stmts", {}) or {}
     q_all = store.get("quotes", {}) or {}
     n_ta, n_eq, n_codes = 0, 0, 0
+    rawf = np.ones(n)     # 2026年12月6日：その月末の株価・1株あたりの数字を、その時点の株数の基準に戻す係数（その月末より後の分割・併合の係数の積）
     for code, g in p.groupby("code", sort=False):
+        px_ = quotes_to_df(q_all.get(code, []))
+        if not px_.empty:
+            _adj = px_["adj"].replace(0, 1.0).fillna(1.0).to_numpy(dtype=float)
+            _cum = np.r_[np.cumprod(_adj[::-1])[::-1], 1.0]
+            _pos = np.searchsorted(px_["date"].to_numpy(dtype="datetime64[ns]"),
+                                   g["date"].to_numpy(dtype="datetime64[ns]"), side="right")
+            rawf[g.index.to_numpy()] = _cum[_pos]
         stl = st_all.get(code, []) or []
         if not stl:
             continue
-        px_ = quotes_to_df(q_all.get(code, []))
         ft = fund_timeline(stl, px_)
         if ft.empty:
             continue
@@ -10716,9 +10728,25 @@ def add_note_columns(store: dict, panel: pd.DataFrame) -> pd.DataFrame:
     _cal = [d_ for d_ in dates if pd.Timestamp(d_).year == 2026 and pd.Timestamp(d_).month == 10]
     _cd = _cal[0] if _cal else dates[-1]
     _a, _b = float(mA.get(_cd, np.nan)), float(mB.get(_cd, np.nan))
-    use_b = (abs(_b - 2.24) < abs(_a - 2.24)) if (_a == _a and _b == _b) else (_b == _b)
-    mk = mB if use_b else mA
+    # 2026年12月6日（1回目の結果を見たあとに直した。計画の追記2）：JPX の「単純平均利回り」は、各社の利回りの平均ではなく、
+    #   1株あたり配当金の合計 ÷ 株価の合計（単純平均の配当金 ÷ 単純平均の株価）。JPX の2026年10月のプライムは、平均配当金 70.55円・
+    #   単純平均利回り 2.24％（＝平均の株価 約3,150円）で、各社の利回りの平均（このデータで約2.7％）より低い。
+    #   株価と配当は、分割を戻したその時点の値で足す（今の基準に割り戻した株価のままだと、あとで分割した値がさの会社の重みが小さく出る）。
+    #   無配の会社は配当0で含める。1回目（A・B から 2.24％に近い方）は使わない
+    _rf = pd.Series(rawf, index=p.index)
+    _okp = pit & (px > 0)
+    _num = (dva.where(dva > 0, 0.0) / _rf).where(_okp)
+    _den = (px / _rf).where(_okp)
+    mC = _num.groupby(p["date"]).sum() / _den.groupby(p["date"]).sum() * 100.0
+    _c = float(mC.get(_cd, np.nan))
+    use_b = False
+    mk = mC
     p["n_mkt"] = p["date"].map(mk).astype(float)
+    _val = []
+    for ym_, jv_ in JPX_SIMPLE_YIELD.items():
+        _dd = [d_ for d_ in dates if pd.Timestamp(d_).strftime("%Y-%m") == ym_]
+        if _dd:
+            _val.append((ym_, float(mA.get(_dd[0], np.nan)), float(mC.get(_dd[0], np.nan)), float(jv_)))
     dps = pd.to_numeric(p["dps"], errors="coerce") if "dps" in p.columns else pd.Series(np.nan, index=p.index)
     n52 = (dps > 0) & (dva.isna() | (dps >= dva * (1 - 0.001)))
     n5 = (_ty >= p["n_mkt"] + 1.0) & n52 & _ty.notna()
@@ -10730,6 +10758,7 @@ def add_note_columns(store: dict, panel: pd.DataFrame) -> pd.DataFrame:
     base14 = _ps("n1") & _ps("n2") & _ps("n3") & _ps("n4")
     p["note_pass"] = (base14 & n5).astype(bool)
     p["n_keep"] = (base14 & n52).astype(bool)
+    p["n_none"] = False      # 1306だけの形（nt_b）で、株を1社も買わないための列
     # 範囲
     scale = p["scale_pit"].fillna("").astype(str) if "scale_pit" in p.columns else pd.Series("", index=p.index)
     uni = pit & scale.isin(NOTE_SCALES)
@@ -10763,8 +10792,9 @@ def add_note_columns(store: dict, panel: pd.DataFrame) -> pd.DataFrame:
     _rate["n5"] = (float(n5[U].mean() * 100), 0.0)
     _rate["n52"] = (float(n52[U].mean() * 100), 0.0)
     NOTE_INFO = {
-        "mkt_def": "B 有配の会社だけ" if use_b else "A 無配を0で含める",
-        "mkt_cal": (str(pd.Timestamp(_cd).date()), _a, _b),
+        "mkt_def": "C JPX と同じ形（配当の合計÷株価の合計・その時点の株価）",
+        "mkt_cal": (str(pd.Timestamp(_cd).date()), _a, _b, _c),
+        "mkt_val": _val,
         "mkt_rng": (float(mk.min()), float(mk.median()), float(mk.max()),
                     str(pd.Timestamp(mk.idxmin()).date()) if mk.notna().any() else "", str(pd.Timestamp(mk.idxmax()).date()) if mk.notna().any() else ""),
         "mkt_year": {int(y_): float(v_) for y_, v_ in mk.groupby(pd.to_datetime(mk.index).year).mean().items()},
@@ -10779,8 +10809,10 @@ def add_note_columns(store: dict, panel: pd.DataFrame) -> pd.DataFrame:
         "codes": n_codes,
     }
     log.info("  note の列 … %d社の財務から作りました（%.0f秒）。④は%s（総資産あり %d／純資産あり %d社）。市場の平均は%s"
-             "（%s：A %.2f％・B %.2f％）", n_codes, time.monotonic() - t0, NOTE_INFO["nar"][0], n_ta, n_eq,
-             NOTE_INFO["mkt_def"], NOTE_INFO["mkt_cal"][0], _a, _b)
+             "（%s：A %.2f％・B %.2f％・C %.2f％）", n_codes, time.monotonic() - t0, NOTE_INFO["nar"][0], n_ta, n_eq,
+             NOTE_INFO["mkt_def"], NOTE_INFO["mkt_cal"][0], _a, _b, _c)
+    log.info("  市場の平均の確かめ（JPX の公表値と） … " + "・".join(
+        f"{ym_}：C {c_:.2f}％／JPX {j_:.2f}％（差 {c_ - j_:+.2f}。各社の平均なら {a_:.2f}％）" for ym_, a_, c_, j_ in _val))
     log.info("  note の範囲 … 月ごとに %.0f〜%.0f社（中央 %.0f）。①〜⑤をすべて通った候補 … 月ごとに %.0f〜%.0f社（中央 %.0f）",
              NOTE_INFO["uni"][0], NOTE_INFO["uni"][2], NOTE_INFO["uni"][1],
              NOTE_INFO["cand"][0], NOTE_INFO["cand"][2], NOTE_INFO["cand"][1])
@@ -10800,10 +10832,13 @@ def note_report(gf: pd.DataFrame, cond_cols: list, pn: pd.DataFrame, span) -> di
           "「多少の差」は通らない方に寄る（6割）。効くのは NA と NE")
     I = NOTE_INFO or {}
     if I:
-        c_ = I.get("mkt_cal", ("", float("nan"), float("nan")))
+        c_ = I.get("mkt_cal", ("", float("nan"), float("nan"), float("nan")))
         r_ = I.get("mkt_rng", (float("nan"),) * 3 + ("", ""))
-        print(f"\n  市場の平均利回り … {I.get('mkt_def', '')}を使った（{c_[0]}：A {c_[1]:.2f}％・B {c_[2]:.2f}％。JPX は2026年10月 2.24％）"
+        print("\n  2回目（12月6日）：⑤の市場の平均利回りを、JPX と同じ形（配当の合計÷株価の合計）に直した。1回目は各社の利回りの平均で、基準が約0.5pt高かった")
+        print(f"  市場の平均利回り … {I.get('mkt_def', '')}を使った（{c_[0]}：C {c_[3]:.2f}％。各社の平均なら A {c_[1]:.2f}％・B {c_[2]:.2f}％）"
               f"／ 期間の最小 {r_[0]:.2f}％（{r_[3]}）・中央 {r_[1]:.2f}％・最大 {r_[2]:.2f}％（{r_[4]}）")
+        print("    JPX の公表値との確かめ … " + "・".join(
+            f"{ym_} C {cv_:.2f}％／JPX {jv_:.2f}％（差 {cv_ - jv_:+.2f}）" for ym_, _av, cv_, jv_ in I.get("mkt_val", [])))
         print("    年ごとの平均 … " + "・".join(f"{y_} {v_:.2f}％" for y_, v_ in I.get("mkt_year", {}).items()))
         na_ = I.get("nar", ("", 0, 0))
         print(f"  ④の測り方 … {na_[0]}（総資産が取れた会社 {na_[1]}／純資産が取れた会社 {na_[2]}）")
@@ -10839,8 +10874,9 @@ def note_report(gf: pd.DataFrame, cond_cols: list, pn: pd.DataFrame, span) -> di
     full_ = f"{pd.Timestamp(span[0]).date()}〜{pd.Timestamp(span[1]).date()}"
     allrows = (("N", "nt_n", "note の決まり"), ("M", "au_m", "本番の形"), ("N_pit", "nt_npit", "N・その月末の情報だけ"),
                ("M_pit", "au_mpit", "M・その月末の情報だけ")) + tuple(NT_ROWS)
+    _brow = (("B", "nt_b", "1306だけ（参考）"),)
     print(f"\n  {'形':<34}{'清算後':>8}{'最悪':>8}{'評価額':>8}{'最大下落':>9}{'受取配当':>9}{'保有':>6}{'現金':>7}{'1306':>7}{'売り/年':>8}{'買い/年':>8}")
-    for k_, n_, sh_ in allrows:
+    for k_, n_, sh_ in allrows + _brow:
         g_ = gf[gf["ルール"] == VARIANTS[n_]["label"]]
         if g_.empty:
             print(f"  {k_} {sh_} … 結果なし")
@@ -10849,7 +10885,7 @@ def note_report(gf: pd.DataFrame, cond_cols: list, pn: pd.DataFrame, span) -> di
               f"{g_['最大下落'].mean():>8.1f}％{mean_(g_, '受取配当'):>8.2f}％{mean_(g_, '平均保有銘柄'):>6.1f}"
               f"{mean_(g_, '現金比率'):>6.0f}％{mean_(g_, '1306比率'):>6.0f}％{g_['売り/年'].mean():>8.1f}{g_['買い/年'].mean():>8.1f}")
     print(f"\n  全期間・一括（{full_}・資金投入0か月）")
-    for k_, n_, sh_ in allrows[:4]:
+    for k_, n_, sh_ in allrows[:4] + _brow:
         g_ = gf[(gf["ルール"] == VARIANTS[n_]["label"]) & (gf["期間"] == full_) & (gf["資金投入"] == 0)]
         if g_.empty:
             continue
@@ -10890,6 +10926,17 @@ def note_report(gf: pd.DataFrame, cond_cols: list, pn: pd.DataFrame, span) -> di
         dm_ = (pm[L_] - pm[Ln]).dropna()
         res[k_] = (cat(d_), float(d_.mean()), float(d_.min()), float(dm_.mean()))
         print(f"           {(k_ + ' ' + sh_):<36}{d_.mean():>+8.2f}{d_.min():>+9.2f}{dm_.mean():>+10.2f}{float((d_ > 0).mean()) * 100:>7.0f}％  {cat(d_)}")
+    Lb_ = VARIANTS["nt_b"]["label"]
+    if Lb_ in pl.columns and Ln in pl.columns:
+        print("\n  参考（判定には使わない） … 1306だけと比べる。1306は値上がりに毎月税をかける形なので、持ち続けた場合より少し低く出る")
+        for k_, a_ in (("N − B", "nt_n"), ("M − B", "au_m"), ("N_pit − B", "nt_npit")):
+            La_ = VARIANTS[a_]["label"]
+            if La_ not in pl.columns:
+                continue
+            d_ = (pl[La_] - pl[Lb_]).dropna()
+            dm_ = (pm[La_] - pm[Lb_]).dropna()
+            res[k_] = (cat(d_), float(d_.mean()), float(d_.min()), float(dm_.mean()))
+            print(f"           {k_:<36}{d_.mean():>+8.2f}{d_.min():>+9.2f}{dm_.mean():>+10.2f}{float((d_ > 0).mean()) * 100:>7.0f}％  {cat(d_)}")
     print("\n  使い方（先に決めたこと）")
     okk = [k_ for k_ in ("N − M", "N_pit − M_pit") if k_ in res and res[k_][1]]
     if len(okk) == 2:
@@ -19130,7 +19177,7 @@ def main() -> int:
         globals()["FORECAST_V52"] = True
         args.note_rule = True
         args.audit_fix, args.liq_metric, args.grid = True, True, True
-        args.only = "nt_n,au_m,nt_npit,au_mpit,nt_u,nt_s,nt_t,nt_c,nt_x,nt_e,nt_r,nt_a"
+        args.only = "nt_n,au_m,nt_npit,au_mpit,nt_u,nt_s,nt_t,nt_c,nt_x,nt_e,nt_r,nt_a,nt_b"
         log.info("note の決まりの検証：予想配当は本番 v5.2 の選び方。比べるルール %s", args.only)
     args.near_test = False
     if (args.only or "").strip() == "near_test":
