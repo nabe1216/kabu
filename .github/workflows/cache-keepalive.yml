@@ -9,6 +9,9 @@ name: cache-keepalive
 # そこで、週に1回キャッシュを読み込んで「使った」ことにし、あわせて古い控え（同じデータの過去の保存分）を整理する。
 # 株価のデータは読み込むだけで、何も書き換えない。
 # プレミアムの20年分（yield-backtest-long-…）があれば、それも読み込んで7日で消えないようにする（整理・消去はしない）。
+# 2026年12月5日：h-track（ヘムの並走記録）のキャッシュ（h-track-cache-v1-）も読み込むようにした。h-track は週1回（土曜）しか動かず、
+#   予定の時刻から数時間遅れて動くことがあるため、11月28日に「最後に使ってから7日」をわずかに過ぎてキャッシュが消え、記録が止まった。
+#   月曜にも読み込めば、どちらの間も7日より短くなる。
 on:
   schedule:
     - cron: "17 3 * * 1"      # 毎週月曜 12:17（日本時間）
@@ -42,6 +45,16 @@ jobs:
           restore-keys: |
             yield-backtest-long-v1-
 
+      # h-track の9年分（あれば）も読み込んで、7日で消えないようにする。整理は h-track が自分でする（新しい2つを残す）
+      - name: h-track のキャッシュも読み込む（あれば）
+        id: htcache
+        uses: actions/cache/restore@v4
+        with:
+          path: data/wide_cache.pkl
+          key: h-track-cache-v1-
+          restore-keys: |
+            h-track-cache-v1-
+
       - name: 読み込めたか確かめる
         run: |
           if [ -f data/yield_backtest_cache.pkl ]; then
@@ -51,6 +64,11 @@ jobs:
           fi
           if [ -f data/yield_backtest_long.pkl ]; then
             echo "20年分も読み込めました: $(du -h data/yield_backtest_long.pkl | cut -f1)（プレミアムを解約する前に long-cleanup で消してください）"
+          fi
+          if [ -f data/wide_cache.pkl ]; then
+            echo "h-track のキャッシュも読み込めました: $(du -h data/wide_cache.pkl | cut -f1)（${{ steps.htcache.outputs.cache-matched-key }}）"
+          else
+            echo "::warning::h-track のキャッシュが見つかりませんでした。wide-lab の fetch（9年分）を回してから h-track を動かしてください。"
           fi
 
       # 新しい順に5つだけ残し、それより古い控えを消す（どれも同じデータの、過去の保存分）。
