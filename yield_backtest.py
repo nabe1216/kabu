@@ -2447,6 +2447,29 @@ VARIANTS.update({
     "au_u5": _lab_rule("U5 U2 を半年線で", **_AU_M_KW,
                        **dict(_AU_BASE, swing_daily=dict(_UN_SW, tag="h05", no_buy=True, frac=0.5))),
 })
+# ── 2026年12月6日：PER・PBR がその会社の過去の水準より高くなったら売る。計画は val_exit_plan_2026-12-06 ──
+_RV_RY = {"months": 36, "min_months": 12}
+VARIANTS.update({
+    "au_p1": _lab_rule("P1 M＋PBR が自分の過去3年の中央値の1.4倍超で売る（12か月買い直さない）", **_AU_M_KW,
+                       **dict(_AU_BASE, rel_val_exit={"pbr": 1.4}, act_cooldown=12)),
+    "au_p2": _lab_rule("P2 M＋PBR が過去3年の中央値の1.7倍超で売る", **_AU_M_KW,
+                       **dict(_AU_BASE, rel_val_exit={"pbr": 1.7}, act_cooldown=12)),
+    "au_e1": _lab_rule("E1 M＋PER が自分の過去3年の中央値の1.4倍超で売る", **_AU_M_KW,
+                       **dict(_AU_BASE, rel_val_exit={"per": 1.4}, act_cooldown=12)),
+    "au_e2": _lab_rule("E2 M＋PER が過去3年の中央値の1.7倍超で売る", **_AU_M_KW,
+                       **dict(_AU_BASE, rel_val_exit={"per": 1.7}, act_cooldown=12)),
+    "au_a3": _lab_rule("A3 M＋PBR・PER・利回りの3つがそろって割高なら売る", **_AU_M_KW,
+                       **dict(_AU_BASE, rel_val_exit={"pbr": 1.4, "per": 1.4, "yld": 0.7}, act_cooldown=12)),
+    "au_o1": _lab_rule("O1 M＋利回りが自分の過去3年平均の7割未満で売る（参考）", **_AU_M_KW,
+                       **dict(_AU_BASE, rel_yield_exit=dict(_RV_RY, ratio=0.7), act_cooldown=12)),
+    "au_o2": _lab_rule("O2 M＋利回りが過去3年平均の6割未満で売る（参考）", **_AU_M_KW,
+                       **dict(_AU_BASE, rel_yield_exit=dict(_RV_RY, ratio=0.6), act_cooldown=12)),
+    "au_y2": _lab_rule("Y2 M＋利回り2.0％割れで売る（参考）", **_AU_M_KW, **dict(_AU_BASE, yield_exit=2.0)),
+})
+VX_ROWS = (("M", "au_m", "検証の決まり（本番）"), ("P1", "au_p1", "PBR 1.4倍超"), ("P2", "au_p2", "PBR 1.7倍超"),
+           ("E1", "au_e1", "PER 1.4倍超"), ("E2", "au_e2", "PER 1.7倍超"), ("A3", "au_a3", "3つそろったとき"),
+           ("O1", "au_o1", "利回り7割未満（参考）"), ("O2", "au_o2", "利回り6割未満（参考）"), ("Y2", "au_y2", "利回り2.0％割れ（参考）"))
+VALX_INFO: dict = {}             # PER・PBR の過去比の列の要約（val_exit_report で使う）
 UN_ROWS = (("M", "au_m", "検証の決まり（本番）"), ("U1", "au_u1", "全部売り（下の線で買い・上の線で売る）"),
            ("U2", "au_u2", "半分売り・下の線で買い戻す"), ("U3", "au_u3", "U2＋売値の5％上で買い戻す"),
            ("U4", "au_u4", "下の線で買い・半分売り"), ("U5", "au_u5", "U2 を半年線で"))
@@ -6091,6 +6114,18 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
         _mp = int(act_ryx.get("min_months", 12))
         _om = _rs.groupby("code")["yield"].transform(lambda x: x.rolling(_mn, min_periods=_mp).mean())
         panel = panel.assign(own_ymean=_om.reindex(panel.index))
+    # 2026年12月6日（val_exit。計画は val_exit_plan_2026-12-06）：rel_val_exit … PER・PBR・利回りが、その会社の過去の水準と比べて
+    #   割高になったら全部売る。{"pbr": 1.4, "per": 1.4, "yld": 0.7}（決めた指標がすべて当たった月末に売る。
+    #   pbr・per は「過去の中央値の何倍を超えたら」、yld は「過去の平均の何割を下回ったら」）。
+    #   列 pbr_rel・per_rel・y_rel は add_own_val_columns で先に足しておく（月末の終値で計算。期間より前の過去も使う）
+    act_rvx = cfg.get("rel_val_exit")
+    if act_rvx:
+        _rv_need = [c_ for k_, c_ in (("pbr", "pbr_rel"), ("per", "per_rel"), ("yld", "y_rel")) if act_rvx.get(k_) is not None]
+        if not _rv_need:
+            raise RuntimeError("rel_val_exit に指標（pbr・per・yld）がありません")
+        _rv_miss = [c_ for c_ in set(_rv_need + ["y_rel"]) if c_ not in panel.columns]
+        if _rv_miss:
+            raise RuntimeError(f"{sorted(_rv_miss)} の列がありません。過去の水準との比べの列が足されていません。")
     act_tp = cfg.get("tp_gain")
     act_frac = float(cfg.get("tp_frac", 1.0))
     act_cd = int(cfg.get("act_cooldown", 0))
@@ -6979,7 +7014,7 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
 
             # ── 上がった銘柄を売る（利回り割れ・利確）──
             # 「売らない Tier」の判定より前に置く（後ろだと一度も働かない）。
-            if (act_yexit is not None or act_tp is not None or act_ryx) and st["lots"] and _ok_now:
+            if (act_yexit is not None or act_tp is not None or act_ryx or act_rvx) and st["lots"] and _ok_now:
                 _shs = sum(sh for sh, _ in st["lots"])
                 _avg = sum(sh * pr for sh, pr in st["lots"]) / _shs if _shs else 0.0
                 _y = row.get("yield")
@@ -6994,6 +7029,25 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
                             and (act_ryx.get("max_yield") is None or float(_y) < float(act_ryx["max_yield"])):
                         _why, _want = "利回り割れ", _shs
                         diag["ryx_sells"] = diag.get("ryx_sells", 0) + 1
+                if _why is None and act_rvx:
+                    # 2026年12月6日（val_exit）：決めた指標がすべて当たったら売る。数字がない指標は当たらない
+                    _rvv = {}
+                    for _k_, _c_ in (("pbr", "pbr_rel"), ("per", "per_rel"), ("yld", "y_rel")):
+                        _x_ = row.get(_c_)
+                        _rvv[_k_] = float(_x_) if _x_ is not None and not pd.isna(_x_) else None
+                    _hit = True
+                    for _k_ in ("pbr", "per"):
+                        if act_rvx.get(_k_) is not None:
+                            _hit = _hit and _rvv[_k_] is not None and _rvv[_k_] > float(act_rvx[_k_])
+                    if act_rvx.get("yld") is not None:
+                        _hit = _hit and _rvv["yld"] is not None and _rvv["yld"] < float(act_rvx["yld"])
+                    if _hit:
+                        _why, _want = "割高（過去比）", _shs
+                        diag["rvx_sells"] = diag.get("rvx_sells", 0) + 1
+                        if _rvv["yld"] is not None and _rvv["yld"] < 0.7:
+                            diag["rvx_with_y"] = diag.get("rvx_with_y", 0) + 1       # 同じ月に、利回りの形（7割未満）にも当たっていた
+                        if _avg > 0:
+                            diag["rvx_gain_sum"] = diag.get("rvx_gain_sum", 0.0) + ((price * (1 - slip) * (1 - fee)) / _avg - 1)
                 if _why is None and act_tp is not None and _avg > 0:
                     _base = st.get("tp_base") or _avg
                     if price >= _base * (1 + float(act_tp)):
@@ -11170,6 +11224,144 @@ def spec2_report(gf: pd.DataFrame, cond_cols: list, args) -> dict:
     else:
         print("    どれも変えない。本番の形のまま教え、AI 点検キットで手伝う")
     print("  （約8年・1つの期間で、本番の決まりを作ってきた期間。「配当を守る会社」はいまの一覧＝後出し。結果は公開しない）")
+    return res
+
+
+def add_own_val_columns(panel: pd.DataFrame, months: int = 36, min_months: int = 12) -> pd.DataFrame:
+    """PER・PBR・利回りを、その会社の過去の水準と比べた列を足す（2026年12月6日。計画は val_exit_plan_2026-12-06）。
+    pbr_rel … 月末の PBR ÷ その会社の過去 months か月（その月を含む・min_months か月以上あるとき）の PBR の中央値
+    per_rel … 同じく PER（1株利益は直近の通期の実績） ／ own_ymean … 過去 months か月の利回りの平均（rel_yield_exit と同じ式）
+    y_rel … 月末の利回り ÷ own_ymean
+    株価は月末の終値（翌営業日の始値に置き換える前のパネルで呼ぶ）。1株利益・1株純資産が0以下の月は計算しない。
+    期間で切る前のパネルで呼ぶので、比べる期間より前の過去も使う。"""
+    global VALX_INFO
+    p = panel.reset_index(drop=True).copy()
+    px = pd.to_numeric(p["price"], errors="coerce")
+    eps = pd.to_numeric(p["eps"], errors="coerce") if "eps" in p.columns else pd.Series(np.nan, index=p.index)
+    bps = pd.to_numeric(p["bps"], errors="coerce") if "bps" in p.columns else pd.Series(np.nan, index=p.index)
+    s = p[["code", "date"]].copy()
+    s["pbr_me"] = (px / bps.where(bps > 0)).replace([np.inf, -np.inf], np.nan)
+    s["per_me"] = (px / eps.where(eps > 0)).replace([np.inf, -np.inf], np.nan)
+    s["yv"] = pd.to_numeric(p["yield"], errors="coerce")
+    s = s.sort_values(["code", "date"])
+    g = s.groupby("code", sort=False)
+    med_b = g["pbr_me"].transform(lambda x: x.rolling(months, min_periods=min_months).median())
+    med_e = g["per_me"].transform(lambda x: x.rolling(months, min_periods=min_months).median())
+    mean_y = g["yv"].transform(lambda x: x.rolling(months, min_periods=min_months).mean())
+    p["pbr_rel"] = s["pbr_me"] / med_b.where(med_b > 0)
+    p["per_rel"] = s["per_me"] / med_e.where(med_e > 0)
+    p["own_ymean"] = mean_y
+    p["y_rel"] = s["yv"] / mean_y.where(mean_y > 0)
+
+    def sh(m):
+        return float(m.mean() * 100) if len(m) else float("nan")
+    cand = p["screen_pass_np"].fillna(False).astype(bool) if "screen_pass_np" in p.columns else pd.Series(True, index=p.index)
+    cand = cand & (pd.to_numeric(p["yield"], errors="coerce") >= 3.0)
+    VALX_INFO = {
+        "rows": int(len(p)), "cand": int(cand.sum()),
+        "pbr_ok": sh(p["pbr_rel"].notna()), "per_ok": sh(p["per_rel"].notna()), "y_ok": sh(p["y_rel"].notna()),
+        "pbr_q": [float(p["pbr_rel"].quantile(q)) for q in (0.5, 0.9, 0.99)] if p["pbr_rel"].notna().any() else [],
+        "per_q": [float(p["per_rel"].quantile(q)) for q in (0.5, 0.9, 0.99)] if p["per_rel"].notna().any() else [],
+        "hit": {k_: sh(m_[p[c_].notna()]) for k_, c_, m_ in (
+            ("PBR 1.4倍超", "pbr_rel", p["pbr_rel"] > 1.4), ("PBR 1.7倍超", "pbr_rel", p["pbr_rel"] > 1.7),
+            ("PER 1.4倍超", "per_rel", p["per_rel"] > 1.4), ("PER 1.7倍超", "per_rel", p["per_rel"] > 1.7),
+            ("利回り7割未満", "y_rel", p["y_rel"] < 0.7), ("利回り6割未満", "y_rel", p["y_rel"] < 0.6))},
+        # PBR 1.4倍超の行のうち、利回り7割未満にも当たる割合（重なり。持ち株に限らない全体の目安）
+        "pbr_and_y": sh((p["y_rel"] < 0.7)[(p["pbr_rel"] > 1.4) & p["y_rel"].notna()]),
+        "per_and_y": sh((p["y_rel"] < 0.7)[(p["per_rel"] > 1.4) & p["y_rel"].notna()]),
+    }
+    log.info("  過去の水準との比べ（val_exit）：計算できた行 PBR %.0f％・PER %.0f％・利回り %.0f％（%d 行）",
+             VALX_INFO["pbr_ok"], VALX_INFO["per_ok"], VALX_INFO["y_ok"], len(p))
+    return p
+
+
+def val_exit_report(gf: pd.DataFrame, cond_cols: list, args) -> dict:
+    """PER・PBR がその会社の過去の水準より高くなったら売る形を、本番と比べる（2026年12月6日。計画は val_exit_plan_2026-12-06）。"""
+    cap_ = float(args.capital)
+    print("\n【PER・PBR が自分の過去の水準より高くなったら売る：本番と比べる】（9年分・24条件。計画は val_exit_plan_2026-12-06）")
+    print(f"  元本 {cap_ / 1e4:,.0f}万円。比べる相手は M（検証の決まり）。売るときは全部売り、12か月は買い直さない（Y2 は買い直しの待ちなし）")
+    print("  判定の線 … これまでと同じ判定（清算後と評価額で分かれたら決められない）と「多少の差」（平均 −0.3pt 以上・最悪 −2.0pt 以上・評価額 −0.3pt 以上）")
+    print("  予想 … P1 は通らない（評価額 −0.5〜−1.5pt）／P2 は境目（−0.3〜+0.4pt）／E1 は通らない・売りが年1.5回以上／E2 は決められない／"
+          "A3 は年0.5回未満で同じくらい・通る／O1 は通らない・O2 と Y2 は通る／どれも良いにはならない／"
+          "PBR の売りの6割以上は利回り7割未満にも当たる・PER は5割未満")
+    I = VALX_INFO or {}
+    if I:
+        print(f"\n  列の確かめ … 計算できた行（銘柄 × 月末 {I['rows']:,} 行）：PBR {I['pbr_ok']:.0f}％・PER {I['per_ok']:.0f}％・利回り {I['y_ok']:.0f}％")
+        if I.get("pbr_q") and I.get("per_q"):
+            print(f"    過去の水準との比（中央・上位10％・上位1％）：PBR {I['pbr_q'][0]:.2f}・{I['pbr_q'][1]:.2f}・{I['pbr_q'][2]:.2f}倍 ／ "
+                  f"PER {I['per_q'][0]:.2f}・{I['per_q'][1]:.2f}・{I['per_q'][2]:.2f}倍")
+        print("    合図に当たる行の割合（持ち株に限らない全体）：" + " ／ ".join(f"{k_} {v_:.1f}％" for k_, v_ in I["hit"].items()))
+        print(f"    重なり（全体）：PBR 1.4倍超の行のうち利回り7割未満にも当たる {I['pbr_and_y']:.0f}％ ／ PER 1.4倍超の行のうち {I['per_and_y']:.0f}％")
+
+    def cat(x):
+        if x.empty:
+            return "—"
+        w, l, m = float((x > 0).mean()), float((x < 0).mean()), float(x.mean())
+        if w >= 0.85 and m >= 1.0:
+            return "良い"
+        if l >= 0.85:
+            return "悪い"
+        if m >= -0.5 and float(x.min()) >= -1.0 and l < 0.85:
+            return "同じくらい"
+        return "決められない"
+
+    def mean_(g_, c):
+        return float(g_[c].mean()) if c in g_.columns else float("nan")
+
+    pl = gf.pivot_table(index=cond_cols, columns="ルール", values="清算後年率")
+    pm = gf.pivot_table(index=cond_cols, columns="ルール", values="評価額年率")
+    print(f"\n  {'形':<26}{'清算後':>8}{'最悪':>8}{'評価額':>8}{'最大下落':>9}{'受取配当':>9}{'保有':>6}{'売り/年':>8}{'買い/年':>8}"
+          f"{'この形で売った/年':>12}{'利回りにも当たる':>10}{'売り1回の益':>10}")
+    for k_, n_, sh_ in VX_ROWS:
+        g_ = gf[gf["ルール"] == VARIANTS[n_]["label"]]
+        if g_.empty:
+            print(f"  {k_} {sh_} … 結果なし")
+            continue
+        yy_ = g_["期間"].map(lambda sp: max((pd.Timestamp(sp.split("〜")[1]) - pd.Timestamp(sp.split("〜")[0])).days / 365.25, 0.5))
+        ex_ = float((g_["利確・利回り割れ"] / yy_).mean()) if "利確・利回り割れ" in g_.columns else float("nan")
+        rv_ = float(g_["v割高売り"].sum()) if "v割高売り" in g_.columns else 0.0
+        ov_ = (float(g_["v利回りも当たり"].sum()) / rv_ * 100.0) if rv_ > 0 else float("nan")
+        gn_ = (float(g_["v売りの益の合計"].sum()) / rv_ * 100.0) if rv_ > 0 else float("nan")
+        print(f"  {(k_ + ' ' + sh_):<26}{g_['清算後年率'].mean():>7.1f}％{g_['清算後年率'].min():>7.1f}％{g_['評価額年率'].mean():>7.1f}％"
+              f"{g_['最大下落'].mean():>8.1f}％{mean_(g_, '受取配当'):>8.2f}％{mean_(g_, '平均保有銘柄'):>6.1f}"
+              f"{g_['売り/年'].mean():>8.1f}{g_['買い/年'].mean():>8.1f}{ex_:>12.2f}"
+              f"{(f'{ov_:.0f}％' if ov_ == ov_ else '—'):>12}{(f'{gn_:+.1f}％' if gn_ == gn_ else '—'):>12}")
+    res = {}
+    print(f"\n  本番との差 … {'比べ':<14}{'平均の差':>9}{'最悪の差':>9}{'評価額の差':>10}{'上回った':>8}  判定・多少の差")
+    L0 = VARIANTS["au_m"]["label"]
+    for k_, n_, sh_ in VX_ROWS[1:]:
+        La = VARIANTS[n_]["label"]
+        if La not in pl.columns or L0 not in pl.columns:
+            print(f"           {k_} − M … 結果なし")
+            continue
+        d_ = (pl[La] - pl[L0]).dropna()
+        dm_ = (pm[La] - pm[L0]).dropna()
+        j_, jm_ = cat(d_), cat(dm_)
+        jj = j_ if j_ == jm_ else "決められない"
+        ok_ = hold2_pass(d_, dm_)
+        res[k_] = (jj, ok_, float(d_.mean()), float(d_.min()), float(dm_.mean()))
+        print(f"           {(k_ + ' − M'):<16}{d_.mean():>+8.2f}{d_.min():>+9.2f}{dm_.mean():>+10.2f}{float((d_ > 0).mean()) * 100:>7.0f}％  "
+              f"{jj if j_ == jm_ else f'決められない（清算後「{j_}」・評価額「{jm_}」）'}・{'通る' if ok_ else '通らない'}")
+    new_ = [k_ for k_ in ("P1", "P2", "E1", "E2", "A3") if k_ in res]
+    if new_:
+        print("\n  使い方（先に決めたこと）")
+        good = [k_ for k_ in new_ if res[k_][0] == "良い"]
+        passed = [k_ for k_ in new_ if res[k_][1]]
+        refs = {k_: res[k_][2] for k_ in ("O2", "Y2") if k_ in res}
+        if good:
+            print(f"    「良い」：{'・'.join(good)} → 別の期間（20年分）で確かめる候補にする。本編には入れない")
+        elif passed:
+            best_ = max(passed, key=lambda k_: res[k_][2])
+            ref_ = max(refs.values()) if refs else float("nan")
+            if refs and res[best_][2] > ref_:
+                print(f"    「多少の差」を通った：{'・'.join(passed)}。いちばん良い {best_}（{res[best_][2]:+.2f}pt）は、利回りの形（O2・Y2 の良い方 {ref_:+.2f}pt）を上回った"
+                      " → 20年分で確かめる候補としてワタナベさんに諮る。本編には入れない")
+            else:
+                print(f"    「多少の差」を通った：{'・'.join(passed)}。いちばん良い {best_}（{res[best_][2]:+.2f}pt）は、利回りの形（O2・Y2 の良い方 {ref_:+.2f}pt）を上回らない"
+                      " → PER・PBR の過去比は、利回りの形より良くならない。入れない")
+        else:
+            print("    どれも「多少の差」を通らなかった → 入れない。PER・PBR の過去比で売っても、良くならなかった")
+    print("  （約8年・1つの期間で、本番の決まりを作ってきた期間。上げ相場が長く、上がった銘柄を売る形には不利な期間。結果は公開しない）")
     return res
 
 
@@ -19795,6 +19987,14 @@ def main() -> int:
         args.audit_fix, args.liq_metric, args.grid = True, True, True
         args.only = "au_u2,au_m,au_u1,au_u3,au_u4,au_u5"
         log.info("うねりの半分売りの確かめ：予想配当は本番 v5.2 の選び方。比べるルール %s", args.only)
+    args.val_exit = False
+    if (args.only or "").strip() == "val_exit":
+        # 2026年12月6日：PER・PBR がその会社の過去の水準より高くなったら売る。計画は val_exit_plan_2026-12-06
+        globals()["FORECAST_V52"] = True
+        args.val_exit = True
+        args.audit_fix, args.liq_metric, args.grid = True, True, True
+        args.only = "au_p1,au_m,au_p2,au_e1,au_e2,au_a3,au_o1,au_o2,au_y2"
+        log.info("PER・PBR の過去比で売る形の確かめ：予想配当は本番 v5.2 の選び方。比べるルール %s", args.only)
     args.near_test = False
     if (args.only or "").strip() == "near_test":
         args.near_test, args.liq_metric, args.grid = True, True, True
@@ -21784,6 +21984,10 @@ def main() -> int:
             # 2026年12月6日：仕様 v2 の、読者向けに形を変える候補の列
             for lb_ in lbs_:
                 panels[lb_] = add_spec2_columns(store, panels[lb_])
+        if getattr(args, "val_exit", False):
+            # 2026年12月6日：PER・PBR・利回りを、その会社の過去の水準と比べた列（期間で切る前に足す）
+            for lb_ in lbs_:
+                panels[lb_] = add_own_val_columns(panels[lb_])
 
         # 20年分の追加検証8：月末ごとの「下げ相場」を、総当たりの前に決めておく（下げ相場で切り替えるルールが使う）。
         #   その月末までの TOPIX（1306）の値だけで決める。最後の月末は、日々の株価の取り直しで変わりうるので使わない
@@ -21952,6 +22156,9 @@ def main() -> int:
                                 "持った回数": d_.get("emg_holds", 0),
                                 "半分売り": d_.get("emg_half", 0),
                                 # 2026年12月6日：うねりの半分売り（半分売った回数・100株で見送り・買い戻し・最後に買い戻し待ちの数）
+                                # 2026年12月6日（val_exit）：過去比の割高で売った回数・同じ月に利回り7割未満にも当たった回数・売りの益の合計
+                                "v割高売り": d_.get("rvx_sells", 0), "v利回りも当たり": d_.get("rvx_with_y", 0),
+                                "v売りの益の合計": d_.get("rvx_gain_sum", 0.0),
                                 "u半分売り": d_.get("sw_half_sells", 0), "u見送り_100株": d_.get("sw_half_skip", 0),
                                 "u買い戻し_線": d_.get("sw_rebuy_line", 0), "u買い戻し_上": d_.get("sw_rebuy_up", 0),
                                 "u買い戻し待ち": d_.get("sw_out_now", 0), "u現金不足": d_.get("sw_rebuy_nocash", 0),
@@ -23887,6 +24094,12 @@ def main() -> int:
                 spec2_report(gf, cond_cols, args)
             except Exception as e_:
                 log.exception("仕様 v2 の確かめを出せませんでした: %s", e_)
+
+        if getattr(args, "val_exit", False) and nm and nm[0] == "au_p1":
+            try:
+                val_exit_report(gf, cond_cols, args)
+            except Exception as e_:
+                log.exception("PER・PBR の過去比で売る形の確かめを出せませんでした: %s", e_)
 
         if getattr(args, "uneri_half", False) and nm and nm[0] == "au_u2":
             try:
