@@ -2369,6 +2369,14 @@ NOTE_SCALES = {"TOPIX Core30", "TOPIX Large70", "TOPIX Mid400"}
 # 2026年12月6日：JPX「株価平均・株式平均利回り」の単純平均利回り（5-1の月次。2022年3月までは市場第一部、それ以降はプライム）。
 #   市場の平均利回りの写し方（配当の合計÷株価の合計）を確かめるためだけに使う（判定には使わない）
 JPX_SIMPLE_YIELD = {"2019-12": 1.88, "2022-03": 1.91, "2025-10": 2.31, "2026-10": 2.24}
+R_BASE = dict(drop=("measure",), entry=[0], cross=True,
+              exec_next=True, div_pay_lag=3, div_entitle_start=True, int_col="div_int_share_fix", div_actual=True,
+              tax_div_offset=True,
+              uni_col="in_uni_pit", screen_col="r_pass", tier_col="tier_r_ref", min_yield_fixed=0.0,
+              budget_weighted=False, max_names=99, max_per_sector=None,
+              note_p="fy", note_sort=True, note_budget=True, note_topup=True, note_keep_col="r_pass",
+              note_trim=None, note_emg=False, exit_on_cut=False, exit_on_op=False,
+              note_div=12.0, note_w={"S": 2.0, "A": 2.0, "B": 1.0}, note_units=12.0)
 NOTE_BASE = dict(drop=("measure",), entry=[0], cross=True,
                  exec_next=True, div_pay_lag=3, div_entitle_start=True, int_col="div_int_share_fix", div_actual=True,
                  tax_div_offset=True,
@@ -2396,11 +2404,22 @@ VARIANTS.update({
     "nt_a": _lab_rule("NA N＋1社の目標を毎年12月に総資産÷10で計算し直す", **dict(NOTE_BASE, note_reset_month=12)),
     # 2026年12月6日（2回目）：参考。株は買わず、入れたお金をすべて1306に置く（1306の値上がりには毎月税をかける形なので、持ち続けた場合より少し低く出る）
     "nt_b": _lab_rule("B 1306だけ（参考。株は買わない）", **dict(NOTE_BASE, uni_col="n_none", etf_idle={"keep": 0, "min": 1})),
+    # 2026年12月6日：仕様 v1（ワタナベさんの実運用。計画は spec_v1_check_plan_2026-12-06）
+    "r_a": _lab_rule("RA 仕様v1・売らない（優先1はいまの一覧＝参考）", **R_BASE),
+    "r_b": _lab_rule("RB 仕様v1・前提が崩れたら手放す（優先1はいまの一覧＝参考）",
+                     **dict(R_BASE, note_emg=True, note_emg_mode="cut0", exit_on_cut=True)),
+    "r_apit": _lab_rule("RA_pit 仕様v1・売らない・優先1なし", **dict(R_BASE, tier_col="tier_r_np")),
+    "r_bpit": _lab_rule("RB_pit 仕様v1・前提が崩れたら手放す・優先1なし",
+                        **dict(R_BASE, tier_col="tier_r_np", note_emg=True, note_emg_mode="cut0", exit_on_cut=True)),
 })
+SPEC_ROWS = (("RA", "r_a", "仕様v1・売らない"), ("RB", "r_b", "仕様v1・前提が崩れたら手放す"),
+             ("RA_pit", "r_apit", "RA・優先1なし"), ("RB_pit", "r_bpit", "RB・優先1なし"),
+             ("M", "au_m", "検証の決まり（本番）"), ("M_pit", "au_mpit", "M・その月末の情報だけ"), ("N", "nt_n", "いまの5条件（v8）"))
 NT_ROWS = (("NU", "nt_u", "範囲を本番と同じに"), ("NS", "nt_s", "条件を本番と同じに"), ("NT", "nt_t", "順番を本番と同じに"),
            ("NC", "nt_c", "銘柄数と金額を本番と同じに"), ("NX", "nt_x", "売りを本番と同じに"), ("NE", "nt_e", "余りを1306に"),
            ("NR", "nt_r", "揃え直し・買い増し・損出しを本番と同じに"), ("NA", "nt_a", "目標を毎年12月に計算し直す"))
 NOTE_INFO: dict = {}             # note の検証：市場の平均利回りの定義・候補の数など（報告に出す）
+SPEC_INFO: dict = {}             # 2026年12月6日：仕様 v1 の列の要約（spec_report で使う）
 LS_ROWS = (("WA", "sw_wa", "うねり20日をいつも（参考）"), ("WB", "sw_wb", "うねり20日を横ばいだけ"), ("WC", "sw_wc", "うねり60日を横ばいだけ"))
 YR_ROWS = (("Y2", "ye_y2", "利回り2.0％割れ（いつも・参考）"), ("YS", "yr_ys", "2.0％割れ・横ばいの時期だけ"),
            ("YH", "yr_yh", "2.0％割れ・大きく上がったあとだけ"), ("YM", "yr_ym", "2.5％割れ・相場全体が割高なときだけ"))
@@ -5970,6 +5989,8 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
             _dcn, _fdn, _npn = row.get("div_chg"), row.get("dps"), row.get("np")
             _cutn = (_num(_dcn) and float(_dcn) <= -0.001) or (_num(_fdn) and float(_fdn) <= 0.0)
             _lossn = _num(_npn) and float(_npn) < 0.0
+            if note_emg_mode == "cut0":
+                return bool(_cutn), False
             return bool(_cutn), bool(_lossn)
         if not emg_custom:
             _v, _w = row.get("div_cut10"), row.get("op_cut20")
@@ -6063,7 +6084,11 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
     note_trim = cfg.get("note_trim")
     note_emg = bool(cfg.get("note_emg", False))
     note_reset = cfg.get("note_reset_month")
-    note_div = 10.0
+    note_div = float(cfg.get("note_div", 10.0))   # 2026年12月6日（仕様 v1）：元本÷note_div を1口にする（v8 は10）
+    note_w = cfg.get("note_w")            # 2026年12月6日（仕様 v1）：Tier ごとの口数（{"S": 2.0, "B": 1.0}）。なければ1口
+    note_units = cfg.get("note_units")    # 2026年12月6日（仕様 v1）：持ち株の口数の合計の上限（新しい会社はこの範囲で買う）
+    note_keep = cfg.get("note_keep_col", "n_keep")   # 2026年12月6日（仕様 v1）：買い増しの条件の列
+    note_emg_mode = cfg.get("note_emg_mode")         # "cut0"：減配か予想0円だけで売る（赤字では売らない）
     _note_g = 1.0           # 計算し直した倍率（note_reset_month のときだけ1以外になる）
     note_tgt = capital / note_div
     # 2026年10月20日夜（20年分の追加検証6）
@@ -7645,7 +7670,7 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
                     continue
                 _px = float(day.loc[c_, "price"])
                 if note_budget:
-                    _tgq = note_tgt
+                    _tgq = note_tgt * float((note_w or {}).get(day.loc[c_].get("tier", "B") if "tier" in day.columns else st_.get("tier", "B"), 1.0))
                 else:
                     _tq = day.loc[c_, "tier"] if "tier" in day.columns else st_.get("tier", "B")
                     _tgq = _totq / target_n * (tw.get(_tq, 1.0) / _avg_wq)
@@ -7688,6 +7713,13 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
         for p, code, add, price, _tier in cands:
             if len(pos) >= max_names and code not in pos:
                 continue
+            if note_units and code not in pos:
+                # 2026年12月6日（仕様 v1）：口数の合計が上限を超えるなら、この会社は新しく買わない（次の候補へ）
+                _wn = float((note_w or {}).get(_tier, 1.0))
+                _used = sum(float((note_w or {}).get(st_.get("tier", "B"), 1.0)) for st_ in pos.values() if st_.get("lots"))
+                if _used + _wn > float(note_units) + 1e-9:
+                    diag["note_units_full"] = diag.get("note_units_full", 0) + 1
+                    continue
             if add_on and code in pos:
                 # 買い増しは回数を制限する
                 if len(pos[code].get("lots", [])) >= add_on_max:
@@ -7739,7 +7771,7 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
                 diag["regime_months"][k] = diag["regime_months"].get(k, 0) + 1
             tier = day.loc[code, "tier"] if "tier" in day.columns else "B"
             if note_budget:
-                unit_size = note_tgt / nt      # 2026年12月6日：note の決まり（元本 ÷ 10）
+                unit_size = note_tgt * float((note_w or {}).get(tier, 1.0)) / nt   # 2026年12月6日：note（元本÷10）・仕様 v1（口数）
             elif weighted:
                 # 総資産に対する比率で決める。重みの平均で割って、
                 # 目標銘柄数ぶんに収まるようにする。
@@ -7817,7 +7849,7 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
                 if code not in day.index or not st["lots"]:
                     continue
                 row = day.loc[code]
-                _kpn = row.get("n_keep")
+                _kpn = row.get(note_keep)
                 if _kpn is None or (isinstance(_kpn, float) and _kpn != _kpn) or not bool(_kpn):
                     continue
                 if skip_emg_buy and emg_actual:
@@ -7828,7 +7860,7 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
                 if _pxn <= 0:
                     continue
                 if note_budget:
-                    _tgn = note_tgt
+                    _tgn = note_tgt * float((note_w or {}).get(row.get("tier", "B"), 1.0))
                 else:
                     _tgn = total_b / target_n * (tw.get(row.get("tier", "B"), 1.0) / _avg_wn)
                 _gapn = _tgn - sum(sh for sh, _ in st["lots"]) * _pxn
@@ -10637,6 +10669,7 @@ def add_note_columns(store: dict, panel: pd.DataFrame) -> pd.DataFrame:
     p = panel.reset_index(drop=True).copy()
     n = len(p)
     n1 = np.full(n, np.nan)
+    n15 = np.full(n, np.nan)    # 2026年12月6日（仕様 v1 の c1）：直近5期のどの期も、年間配当が前の期を下回っていない（5年減配なし）
     n2 = np.full(n, np.nan)
     nar = np.full(n, np.nan)
     eqa = np.full(n, np.nan)
@@ -10667,6 +10700,7 @@ def add_note_columns(store: dict, panel: pd.DataFrame) -> pd.DataFrame:
                     else np.full(len(ft), np.nan))
         dv, npv, eqv, tav, eav = _col("divann"), _col("np"), _col("eq"), _col("ta"), _col("eqar")
         r1 = np.full(len(ft), np.nan)
+        r15 = np.full(len(ft), np.nan)
         r2 = np.full(len(ft), np.nan)
         hd, hn = {}, {}
         for i_ in range(len(ft)):
@@ -10679,6 +10713,9 @@ def add_note_columns(store: dict, panel: pd.DataFrame) -> pd.DataFrame:
             dl = [hd[k_] for k_ in sorted(hd)][-7:]
             if len(dl) >= 3:
                 r1[i_] = 1.0 if all(dl[k_] >= dl[k_ - 1] * (1 - 0.001) - 1e-9 for k_ in range(1, len(dl))) else 0.0
+            dl5 = [hd[k_] for k_ in sorted(hd)][-6:]     # 直近5期のそれぞれを前の期と比べる（6期分の数字・5回の比べ）
+            if len(dl5) >= 3:
+                r15[i_] = 1.0 if all(dl5[k_] >= dl5[k_ - 1] * (1 - 0.001) - 1e-9 for k_ in range(1, len(dl5))) else 0.0
             nl = [hn[k_] for k_ in sorted(hn)][-5:]
             if len(nl) >= 3:
                 r2[i_] = 1.0 if all(v_ >= 0 for v_ in nl) else 0.0
@@ -10697,6 +10734,7 @@ def add_note_columns(store: dict, panel: pd.DataFrame) -> pd.DataFrame:
         rows_ = g.index.to_numpy()[ok_]
         kk_ = k_[ok_]
         n1[rows_], n2[rows_], nar[rows_], eqa[rows_] = r1[kk_], r2[kk_], nr_[kk_], ea_[kk_]
+        n15[rows_] = r15[kk_]
     use_ta = n_eq > 0 and n_ta / n_eq >= 0.9
     meas = nar if use_ta else eqa
     sec = p["sector"].fillna("").astype(str) if "sector" in p.columns else pd.Series("", index=p.index)
@@ -10816,6 +10854,45 @@ def add_note_columns(store: dict, panel: pd.DataFrame) -> pd.DataFrame:
     log.info("  note の範囲 … 月ごとに %.0f〜%.0f社（中央 %.0f）。①〜⑤をすべて通った候補 … 月ごとに %.0f〜%.0f社（中央 %.0f）",
              NOTE_INFO["uni"][0], NOTE_INFO["uni"][2], NOTE_INFO["uni"][1],
              NOTE_INFO["cand"][0], NOTE_INFO["cand"][2], NOTE_INFO["cand"][1])
+    # ── 2026年12月6日：仕様 v1（ワタナベさんの実運用。計画は spec_v1_check_plan_2026-12-06）──
+    #   c1 直近5期に減配なし ／ c2 予想の利回り4％以上 ／ c3 予想の利回りが、過去7年（データのある範囲・最低12か月）の月末の幅の上から3分の1
+    #   c4 配当性向50％以下（n3 と同じ） ／ r_pass … その月末の一部・プライム（全規模・金融を含む）で c1〜c4（c1・c4 の判定なしは通過）
+    #   tier_r_ref … 会社の公式資料で減配しないと書いた46社と DOE の4社を S（いまの一覧＝後出し）、ほかは B ／ tier_r_np … すべて B
+    global SPEC_INFO
+    p["r_c1"] = n15
+    _fy = pd.to_numeric(p["yield"], errors="coerce") if "yield" in p.columns else pd.Series(np.nan, index=p.index)
+    p["r_c2"] = np.where(_fy.isna(), 0.0, (_fy >= 4.0 - 1e-9).astype(float))
+    _ord = p[["code", "date"]].assign(_fy=_fy).sort_values(["code", "date"])
+    _g = _ord.groupby("code")["_fy"]
+    _hi = _g.transform(lambda s_: s_.rolling(84, min_periods=12).max())
+    _lo = _g.transform(lambda s_: s_.rolling(84, min_periods=12).min())
+    _hi, _lo = _hi.reindex(p.index), _lo.reindex(p.index)
+    _span = _hi - _lo
+    _c3 = np.where(_fy.isna() | _hi.isna(), 0.0,
+                   np.where(_span <= 1e-9, 1.0, ((_fy - _lo) >= _span * (2.0 / 3.0) - 1e-9).astype(float)))
+    p["r_c3"] = _c3
+    p["r_c4"] = p["n3"]
+    _ok1 = pd.Series(p["r_c1"]).isna() | (pd.Series(p["r_c1"]) > 0.5)
+    _ok4 = pd.Series(p["r_c4"]).isna() | (pd.Series(p["r_c4"]) > 0.5)
+    p["r_pass"] = (pit & _ok1 & (p["r_c2"] > 0.5) & (p["r_c3"] > 0.5) & _ok4).astype(bool)
+    _s1 = EX_DECLARED_NOW | DOE
+    p["tier_r_ref"] = np.where(p["code"].astype(str).isin(_s1), "S", "B")
+    p["tier_r_np"] = "B"
+    _rc = p["r_pass"].groupby(p["date"]).sum()
+    _rs = (p["r_pass"] & (p["tier_r_ref"] == "S")).groupby(p["date"]).sum()
+    _base = pit
+    SPEC_INFO = {
+        "cand": (float(_rc.min()), float(_rc.median()), float(_rc.max()), float((_rc == 0).mean() * 100)),
+        "cand_year": {int(y_): float(v_) for y_, v_ in _rc.groupby(pd.to_datetime(_rc.index).year).median().items()},
+        "s_med": float(_rs.median()),
+        "rate": {k_: float(((pd.Series(p[k_]) > 0.5) & _base).sum() / max(1, int(_base.sum())) * 100)
+                 for k_ in ("r_c1", "r_c2", "r_c3", "r_c4")},
+        "hist7_from": str(pd.Timestamp(_ord.groupby("code")["date"].min().min()).date()) if len(_ord) else "",
+        "s_codes": len(_s1),
+    }
+    log.info("  仕様 v1 の列 … 候補（c1〜c4）は月ごとに %.0f〜%.0f社（中央 %.0f。0社の月 %.0f％）・優先1の中央 %.0f社。通った割合 c1 %.0f％・c2 %.0f％・c3 %.0f％・c4 %.0f％",
+             SPEC_INFO["cand"][0], SPEC_INFO["cand"][2], SPEC_INFO["cand"][1], SPEC_INFO["cand"][3], SPEC_INFO["s_med"],
+             SPEC_INFO["rate"]["r_c1"], SPEC_INFO["rate"]["r_c2"], SPEC_INFO["rate"]["r_c3"], SPEC_INFO["rate"]["r_c4"])
     return p
 
 
@@ -10945,6 +11022,167 @@ def note_report(gf: pd.DataFrame, cond_cols: list, pn: pd.DataFrame, span) -> di
         print("    「多少の差」を通らなかった比べがある → 切り分けで効いた部品を書く。note を変えるかはワタナベさんが決める"
               "（変えるなら、成績ではなく note の考え方に合うかで選ぶ）")
     print("  （9年分は1つの期間で、本番の決まりを作ってきた期間でもある。N はこの期間で調整していない）")
+    return res
+
+
+def spec_report(gf: pd.DataFrame, cond_cols: list, pn: pd.DataFrame, wins, store: dict, etf_px: dict, args, span) -> dict:
+    """仕様 v1（ワタナベさんの実運用）の社内の確かめ（2026年12月6日。計画は spec_v1_check_plan_2026-12-06）。
+    欠陥の有無と、検証の決まり（M）との差を見る。結果で仕様 v1 の数値は直さない。"""
+    I = SPEC_INFO or {}
+    d0_, d1_ = span
+    cap_ = float(args.capital)
+    full_ = f"{pd.Timestamp(d0_).date()}〜{pd.Timestamp(d1_).date()}"
+    print("\n【仕様 v1（ワタナベさんの実運用）の社内の確かめ】（9年分・24条件。計画は spec_v1_check_plan_2026-12-06）")
+    print(f"  元本 {cap_ / 1e4:,.0f}万円（1口＝元本÷12＝{cap_ / 12 / 1e4:,.1f}万円。優先1は2口。口の合計12まで）")
+    print("  使い方 … 欠陥（候補・現金・保有・100株）を見る。RA−M と RB−M（元本1,000万円）がどちらも −3.0pt 以上なら差は小さい → 仕様 v1 で確定。"
+          "どちらも −3.0pt 未満なら J-Quants の確認を出すかを決める。結果で数値は直さない")
+    print("  予想 … RA・RB は 12〜16％、RA と RB の差は ±1pt、R−M は −3〜−7pt（差は大きいに寄る）、R_pit は R より 1〜2pt 低い、"
+          "R は 1306 より上・1489 より下、候補は中央 15〜30社、現金 10〜25％")
+    if I:
+        c_ = I["cand"]
+        print(f"\n  候補（c1〜c4 をすべて通った会社） … 月ごとに {c_[0]:.0f}〜{c_[2]:.0f}社（中央 {c_[1]:.0f}。0社の月 {c_[3]:.0f}％）"
+              f"／ 優先1の中央 {I['s_med']:.0f}社（一覧 {I['s_codes']}社）")
+        print("    年ごとの中央 … " + "・".join(f"{y_} {v_:.0f}社" for y_, v_ in sorted(I["cand_year"].items())))
+        r_ = I["rate"]
+        print(f"    一部・プライムの中で通った割合（銘柄×月末） … c1 {r_['r_c1']:.0f}％・c2 {r_['r_c2']:.0f}％・c3 {r_['r_c3']:.0f}％・c4 {r_['r_c4']:.0f}％")
+        print(f"    過去7年の幅は {I['hist7_from']} からのデータで計算（最低12か月。7年そろうのは2024年秋以降）")
+
+    def cat(x):
+        if x.empty:
+            return "—"
+        w, l, m = float((x > 0).mean()), float((x < 0).mean()), float(x.mean())
+        if w >= 0.85 and m >= 1.0:
+            return "良い"
+        if l >= 0.85:
+            return "悪い"
+        if m >= -0.5 and float(x.min()) >= -1.0 and l < 0.85:
+            return "同じくらい"
+        return "決められない"
+
+    def per_y(g_, c):
+        if c not in g_.columns:
+            return float("nan")
+        y_ = g_["期間"].map(lambda sp: max((pd.Timestamp(sp.split("〜")[1]) - pd.Timestamp(sp.split("〜")[0])).days / 365.25, 0.5))
+        return float((g_[c] / y_).mean())
+
+    def mean_(g_, c):
+        return float(g_[c].mean()) if c in g_.columns else float("nan")
+
+    pl = gf.pivot_table(index=cond_cols, columns="ルール", values="清算後年率")
+    pm = gf.pivot_table(index=cond_cols, columns="ルール", values="評価額年率")
+    # ETF を持ち続ける（bench_report と同じ計算）
+    spans = {f"{a_.date()}〜{b_.date()}": (a_, b_) for a_, b_ in wins}
+    dts_of = {sp_: sorted(pn[(pn["date"] >= a_) & (pn["date"] <= b_)]["date"].unique()) for sp_, (a_, b_) in spans.items()}
+    qlast = max((pd.Timestamp(q_last_date(v)) for v in list(store["quotes"].values())[:200] if q_last_date(v)),
+                default=pd.Timestamp(d1_))
+    kwe = dict(tax_rate=args.tax / 100.0, slip_bps=args.slip_bps, fee_bps=args.fee_bps)
+    etf_l, etf_m, etf_dd = {}, {}, {}
+    for c_, n_ in BM_ETF:
+        px_ = etf_px.get(c_)
+        if px_ is None or px_.empty:
+            print(f"  {n_} … 株価が取れず、比べない")
+            continue
+        px_ = px_[px_.index <= qlast]
+        sl, sm, sd = {}, {}, {}
+        for idx_ in pl.index:
+            sp_ = idx_[cond_cols.index("期間")]
+            rp_ = int(idx_[cond_cols.index("資金投入")])
+            if sp_ not in dts_of:
+                continue
+            r_ = etf_hold(px_, dts_of[sp_], args.capital, rp_, dist=ETF_DIST.get(c_, ()), **kwe)
+            if r_:
+                sl[idx_], sm[idx_], sd[idx_] = r_["清算後年率"], r_["年率"], r_["最大下落"]
+        if sl:
+            etf_l[c_], etf_m[c_], etf_dd[c_] = pd.Series(sl), pd.Series(sm), pd.Series(sd)
+    print(f"\n  {'形':<30}{'清算後':>8}{'最悪':>8}{'評価額':>8}{'最大下落':>9}{'受取配当':>9}{'保有':>6}{'現金':>7}{'売り/年':>8}{'買い/年':>8}")
+    for k_, n_, sh_ in SPEC_ROWS:
+        g_ = gf[gf["ルール"] == VARIANTS[n_]["label"]]
+        if g_.empty:
+            print(f"  {k_} {sh_} … 結果なし")
+            continue
+        print(f"  {(k_ + ' ' + sh_):<30}{g_['清算後年率'].mean():>7.1f}％{g_['清算後年率'].min():>7.1f}％{g_['評価額年率'].mean():>7.1f}％"
+              f"{g_['最大下落'].mean():>8.1f}％{mean_(g_, '受取配当'):>8.2f}％{mean_(g_, '平均保有銘柄'):>6.1f}"
+              f"{mean_(g_, '現金比率'):>6.0f}％{g_['売り/年'].mean():>8.1f}{g_['買い/年'].mean():>8.1f}")
+    for c_, n_ in BM_ETF:
+        if c_ in etf_l:
+            print(f"  {(n_ + 'を持ち続ける'):<30}{etf_l[c_].mean():>7.1f}％{etf_l[c_].min():>7.1f}％{etf_m[c_].mean():>7.1f}％{etf_dd[c_].mean():>8.1f}％")
+    print(f"\n  全期間・一括（{full_}・資金投入0か月）")
+    full_idx = [i_ for i_ in pl.index if i_[cond_cols.index("期間")] == full_ and int(i_[cond_cols.index("資金投入")]) == 0]
+    for k_, n_, sh_ in SPEC_ROWS:
+        g_ = gf[(gf["ルール"] == VARIANTS[n_]["label"]) & (gf["期間"] == full_) & (gf["資金投入"] == 0)]
+        if g_.empty:
+            continue
+        r0 = g_.iloc[0]
+        print(f"    {(k_ + ' ' + sh_):<28} 清算後 {r0['清算後年率']:.1f}％・評価額 {r0['評価額年率']:.1f}％・最大下落 {r0['最大下落']:.1f}％・"
+              f"保有 {r0.get('平均保有銘柄', float('nan')):.1f}社・現金 {r0.get('現金比率', float('nan')):.0f}％")
+    for c_, n_ in BM_ETF:
+        if c_ in etf_l and full_idx and full_idx[0] in etf_l[c_].index:
+            i0 = full_idx[0]
+            print(f"    {(n_ + 'を持ち続ける'):<28} 清算後 {etf_l[c_][i0]:.1f}％・評価額 {etf_m[c_][i0]:.1f}％・最大下落 {etf_dd[c_][i0]:.1f}％")
+    print("\n  R の中身（24条件の平均。1年あたり）")
+    for k_, n_, sh_ in SPEC_ROWS[:4]:
+        g_ = gf[gf["ルール"] == VARIANTS[n_]["label"]]
+        if g_.empty:
+            continue
+        print(f"    {(k_ + ' ' + sh_):<26} 売り：減配 {per_y(g_, 'n売_減配'):.2f}・無配 {per_y(g_, 'n売_無配'):.2f}（全部 {per_y(g_, '緊急売り'):.2f}）"
+              f"／ 買い増し {per_y(g_, '買い増し'):.2f}・見送り {per_y(g_, 'n増し見送り'):.2f}"
+              f"／ 飛ばした：100株が目標超 {per_y(g_, 'n飛ばし_100株'):.1f}・現金不足 {per_y(g_, 'n飛ばし_現金'):.1f}・口がいっぱい {per_y(g_, 'n口いっぱい'):.1f}")
+    res = {}
+    print(f"\n  検証の決まりとの差 … {'比べ':<22}{'平均の差':>9}{'最悪の差':>9}{'評価額の差':>10}{'上回った':>8}  判定の言葉")
+    for k_, a_, b_ in (("RA − M", "r_a", "au_m"), ("RB − M", "r_b", "au_m"),
+                       ("RA_pit − M_pit", "r_apit", "au_mpit"), ("RB_pit − M_pit", "r_bpit", "au_mpit"),
+                       ("RB − RA（参考）", "r_b", "r_a"), ("RA − N（参考）", "r_a", "nt_n")):
+        La, Lb = VARIANTS[a_]["label"], VARIANTS[b_]["label"]
+        if La not in pl.columns or Lb not in pl.columns:
+            print(f"           {k_} … 結果なし")
+            continue
+        d_ = (pl[La] - pl[Lb]).dropna()
+        dm_ = (pm[La] - pm[Lb]).dropna()
+        res[k_] = (cat(d_), float(d_.mean()), float(d_.min()), float(dm_.mean()))
+        print(f"           {k_:<24}{d_.mean():>+8.2f}{d_.min():>+9.2f}{dm_.mean():>+10.2f}{float((d_ > 0).mean()) * 100:>7.0f}％  {cat(d_)}")
+    print(f"\n  ETF を持ち続けた場合との差 … {'比べ':<20}{'平均の差':>9}{'最悪の差':>9}{'上回った':>8}  判定の言葉")
+    for k_, n_, sh_ in SPEC_ROWS:
+        La = VARIANTS[n_]["label"]
+        if La not in pl.columns:
+            continue
+        for c_, n2_ in BM_ETF:
+            if c_ not in etf_l:
+                continue
+            d_ = (pl[La] - etf_l[c_]).dropna()
+            if d_.empty:
+                continue
+            res[f"{k_} − {c_}"] = (cat(d_), float(d_.mean()), float(d_.min()))
+            print(f"           {(k_ + ' − ' + c_):<22}{d_.mean():>+8.2f}{d_.min():>+9.2f}{float((d_ > 0).mean()) * 100:>7.0f}％  {cat(d_)}")
+    print("\n  使い方（先に決めたこと）")
+    ga, gb = res.get("RA − M", (None, float("nan")))[1], res.get("RB − M", (None, float("nan")))[1]
+    if ga == ga and gb == gb:
+        if ga >= -3.0 and gb >= -3.0:
+            print(f"    RA−M {ga:+.2f}・RB−M {gb:+.2f} … どちらも −3.0pt 以上 → 差は小さい。仕様 v1 で確定する（元本1,000万円の実行のとき）")
+        elif ga < -3.0 and gb < -3.0:
+            print(f"    RA−M {ga:+.2f}・RB−M {gb:+.2f} … どちらも −3.0pt 未満 → 差は大きい。J-Quants の確認を出すかをワタナベさんと決める（元本1,000万円の実行のとき）")
+        else:
+            print(f"    RA−M {ga:+.2f}・RB−M {gb:+.2f} … 分かれた → 両方をワタナベさんに伝える")
+    for k_, n_, sh_ in SPEC_ROWS[:4]:
+        g_ = gf[gf["ルール"] == VARIANTS[n_]["label"]]
+        if g_.empty:
+            continue
+        bad = []
+        if I and (I["cand"][1] < 3 or I["cand"][3] > 25):
+            bad.append("候補が少ない")
+        if mean_(g_, "現金比率") > 30:
+            bad.append(f"現金 {mean_(g_, '現金比率'):.0f}％")
+        if mean_(g_, "平均保有銘柄") < 4:
+            bad.append(f"保有 {mean_(g_, '平均保有銘柄'):.1f}社")
+        if per_y(g_, "n飛ばし_100株") > g_["買い/年"].mean():
+            bad.append("100株が目標を超えて飛ばす方が、買うより多い")
+        warn = ""
+        if "1306" in etf_l:
+            d13 = (pl[VARIANTS[n_]["label"]] - etf_l["1306"]).dropna()
+            if not d13.empty and d13.mean() < 0:
+                warn = f"／ 要注意：1306 を持ち続けた場合を平均 {d13.mean():+.2f}pt 下回る"
+        print(f"    {k_} … 欠陥 {'なし' if not bad else 'あり（' + '・'.join(bad) + '）'}{warn}")
+    print("  （9年分は約8年・1つの期間で、本番の決まりを作ってきた期間。優先1の一覧と M の Tier はいまの一覧を当てはめた後出し。"
+          "分割のあとの株価で過去の100株を買っている。結果は公開しない）")
     return res
 
 
@@ -19179,6 +19417,15 @@ def main() -> int:
         args.audit_fix, args.liq_metric, args.grid = True, True, True
         args.only = "nt_n,au_m,nt_npit,au_mpit,nt_u,nt_s,nt_t,nt_c,nt_x,nt_e,nt_r,nt_a,nt_b"
         log.info("note の決まりの検証：予想配当は本番 v5.2 の選び方。比べるルール %s", args.only)
+    args.spec_v1 = False
+    if (args.only or "").strip() == "spec_v1":
+        # 2026年12月6日：仕様 v1（ワタナベさんの実運用）の社内の確かめ。計画は spec_v1_check_plan_2026-12-06
+        globals()["FORECAST_V52"] = True
+        args.spec_v1 = True
+        args.note_rule = True
+        args.audit_fix, args.liq_metric, args.grid = True, True, True
+        args.only = "r_a,au_m,r_b,r_apit,r_bpit,au_mpit,nt_n"
+        log.info("仕様 v1 の確かめ：予想配当は本番 v5.2 の選び方。比べるルール %s", args.only)
     args.near_test = False
     if (args.only or "").strip() == "near_test":
         args.near_test, args.liq_metric, args.grid = True, True, True
@@ -19331,7 +19578,7 @@ def main() -> int:
         key = os.environ.get("J_QUANTS_API_KEY")
         if key:
             _jq = JQ(key)
-            for c_, n_ in ETF_LIST + (ETF_LAB if getattr(args, "etf_lab1", False) else ETF_GOLD if getattr(args, "rev_lab2", False) else ()) + (ETF_BENCH if getattr(args, "bench_test", False) else ()):
+            for c_, n_ in ETF_LIST + (ETF_LAB if getattr(args, "etf_lab1", False) else ETF_GOLD if getattr(args, "rev_lab2", False) else ()) + (ETF_BENCH if (getattr(args, "bench_test", False) or getattr(args, "spec_v1", False)) else ()):
                 try:
                     time.sleep(API_SLEEP)
                     _rw = fetch_bars(_jq, c_, 9)
@@ -19343,7 +19590,7 @@ def main() -> int:
                 else:
                     log.warning("19回目：%s の株価が空でした（J-Quants にない可能性）", n_)
             save_store(store)
-        for c_, n_ in ETF_LIST + (ETF_LAB if getattr(args, "etf_lab1", False) else ETF_GOLD if getattr(args, "rev_lab2", False) else ()) + (ETF_BENCH if getattr(args, "bench_test", False) else ()):
+        for c_, n_ in ETF_LIST + (ETF_LAB if getattr(args, "etf_lab1", False) else ETF_GOLD if getattr(args, "rev_lab2", False) else ()) + (ETF_BENCH if (getattr(args, "bench_test", False) or getattr(args, "spec_v1", False)) else ()):
             _s = etf_series(_eq.get(c_, []))
             if not _s.empty:
                 _etf_px[c_] = _s
@@ -21335,7 +21582,7 @@ def main() -> int:
                                 "n売_減配": d_.get("note_x_cut", 0), "n売_赤字": d_.get("note_x_loss", 0),
                                 "n売_無配": d_.get("note_x_zero", 0), "n12月": d_.get("note_trims", 0),
                                 "n増し見送り": d_.get("note_topup_skip", 0), "n飛ばし_100株": d_.get("note_skip_lot", 0),
-                                "n飛ばし_現金": d_.get("note_skip_cash", 0),
+                                "n飛ばし_現金": d_.get("note_skip_cash", 0), "n口いっぱい": d_.get("note_units_full", 0),
                                 "売買のあった月": _m_act})
                             if ((a, b) == (d0_, d1_) and rp == min(ramps) and lb_ == lbs_[0]
                                     and mx_ == mxs_[0] and my == mys[0]):
@@ -23254,6 +23501,12 @@ def main() -> int:
                 audit_report(gf, cond_cols, panels[lbs_[0]], wins, args, (d0_, d1_))
             except Exception as e_:
                 log.exception("仕様どおりに直した現行ルールの再試算を出せませんでした: %s", e_)
+
+        if getattr(args, "spec_v1", False) and nm and nm[0] == "r_a":
+            try:
+                spec_report(gf, cond_cols, panels[lbs_[0]], wins, store, _etf_px, args, (d0_, d1_))
+            except Exception as e_:
+                log.exception("仕様 v1 の確かめを出せませんでした: %s", e_)
 
         if getattr(args, "note_rule", False) and nm and nm[0] == "nt_n":
             try:
