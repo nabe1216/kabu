@@ -2433,6 +2433,23 @@ SPEC2_ROWS = (("M", "au_m", "検証の決まり（本番）"), ("V1", "au_v1", "
               ("V3", "au_v3", "業界トップを Core30・Large70 に"), ("V4", "au_v4", "V1＋V2＋V3（読者向けの形）"),
               ("M_pit", "au_mpit", "M・一覧なし"), ("V4_pit", "au_v4pit", "V4・一覧なし"))
 SPEC2_INFO: dict = {}            # 仕様 v2 の列の要約（spec2_report で使う）
+# ── 2026年12月6日：うねりの半分売り（上の線で半分だけ売り、残りは持つ）。計画は uneri_half_plan_2026-12-06 ──
+_UN_SW = {"tag": "h1", "tiers": ["A", "B"]}
+VARIANTS.update({
+    "au_u1": _lab_rule("U1 M＋1年線で A・B を売り買い（下の線で買い・上の線で全部売る）", **_AU_M_KW,
+                       **dict(_AU_BASE, swing_daily=dict(_UN_SW))),
+    "au_u2": _lab_rule("U2 M＋1年線の上の線で半分売り・下の線で買い戻す（買いは本番どおり）", **_AU_M_KW,
+                       **dict(_AU_BASE, swing_daily=dict(_UN_SW, no_buy=True, frac=0.5))),
+    "au_u3": _lab_rule("U3 U2＋売値の5％上で引けたら買い戻す", **_AU_M_KW,
+                       **dict(_AU_BASE, swing_daily=dict(_UN_SW, no_buy=True, frac=0.5, rebuy_up=0.05))),
+    "au_u4": _lab_rule("U4 M＋1年線の下の線で買い・上の線で半分売り・下の線で買い戻す", **_AU_M_KW,
+                       **dict(_AU_BASE, swing_daily=dict(_UN_SW, frac=0.5))),
+    "au_u5": _lab_rule("U5 U2 を半年線で", **_AU_M_KW,
+                       **dict(_AU_BASE, swing_daily=dict(_UN_SW, tag="h05", no_buy=True, frac=0.5))),
+})
+UN_ROWS = (("M", "au_m", "検証の決まり（本番）"), ("U1", "au_u1", "全部売り（下の線で買い・上の線で売る）"),
+           ("U2", "au_u2", "半分売り・下の線で買い戻す"), ("U3", "au_u3", "U2＋売値の5％上で買い戻す"),
+           ("U4", "au_u4", "下の線で買い・半分売り"), ("U5", "au_u5", "U2 を半年線で"))
 LS_ROWS = (("WA", "sw_wa", "うねり20日をいつも（参考）"), ("WB", "sw_wb", "うねり20日を横ばいだけ"), ("WC", "sw_wc", "うねり60日を横ばいだけ"))
 YR_ROWS = (("Y2", "ye_y2", "利回り2.0％割れ（いつも・参考）"), ("YS", "yr_ys", "2.0％割れ・横ばいの時期だけ"),
            ("YH", "yr_yh", "2.0％割れ・大きく上がったあとだけ"), ("YM", "yr_ym", "2.5％割れ・相場全体が割高なときだけ"))
@@ -4889,6 +4906,10 @@ DAILY_BOX_SETS = {
            "label": "2年線（500日・幅6〜35％）"},
     "h3": {"method": "hline", "win": 750, "piv": 20, "tol": 0.025, "w_min": 0.08, "w_max": 0.50,
            "label": "3年線（750日・幅8〜50％）"},
+    # 2026年12月6日（うねりの半分売り。計画は uneri_half_plan_2026-12-06）：半年のレンジ。1年線の日数を半分にし、
+    #   山谷の幅と値幅の範囲もそれに合わせて小さくしたもの（成績を見て選んだものではない）
+    "h05": {"method": "hline", "win": 125, "piv": 7, "tol": 0.02, "w_min": 0.04, "w_max": 0.20,
+            "label": "半年線（125日・幅4〜20％）"},
     # 12回目（2026年10月12日に追加）：2年線の設定を少しだけ変えたもの（崩れないかを見る。成績を見て選んだものではない）
     #   tol … 「線に触れた」とみなす幅（2年線は ±2％）　inset … 売り値・買い値を線から幅の何割内側に置くか（10％）
     "h2t15": {"method": "hline", "win": 500, "piv": 15, "tol": 0.015, "w_min": 0.06, "w_max": 0.35,
@@ -5792,6 +5813,17 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
     #                 月の中で何往復してもよい。月末の買いでは、うねりの中にいる銘柄は買わずに待つ。
     #                 only=True なら、この Tier は月末には一切買わない（うねりだけで回す。2026年10月19日に追加）
     swing_daily = cfg.get("swing_daily")
+    # 2026年12月6日（うねりの半分売り。計画は uneri_half_plan_2026-12-06）
+    #   frac     … 上の線では、持ち株のこの割合だけ売る（100株単位に切り捨て。売れる株数が0なら売らない）。残りは持ち続ける。
+    #              売った分は、下の線に届いた日に同じ株数を買い戻す（その時点で買える候補のときだけ。現金が足りなければ買える分だけ）。
+    #              買い戻すまでは、その銘柄を線でさらに売らない・月末の買い増しもしない
+    #   rebuy_up … 売った分を、終値が「売値 ×（1＋この値）」以上になった日の終値で買い戻す（上に抜けたときの買い戻し）
+    _sw_frac = float((swing_daily or {}).get("frac") or 0.0)
+    _sw_reup = float((swing_daily or {}).get("rebuy_up") or 0.0)
+    if _sw_frac and not (0.0 < _sw_frac < 1.0):
+        raise RuntimeError("swing_daily の frac は 0 より大きく 1 より小さい値にしてください。")
+    if _sw_frac and not cfg.get("div_entitle_start"):
+        raise RuntimeError("swing_daily の frac は、div_entitle_start（配当の権利を月のはじめの株数でつける形）と一緒に使ってください。")
     if swing_daily:
         if SWING_DAILY is None or swing_daily.get("tag", "m") not in SWING_DAILY:
             raise RuntimeError("日々のうねりの線（SWING_DAILY）が用意されていません。")
@@ -6477,6 +6509,7 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
                         continue
                 _elig.append((0 if _sw_flat else _ordt.get(tg_, 9), -float(level(r_)), c_, tg_))
             _elig.sort()
+            _elig_codes = {x_[2] for x_ in _elig}      # 2026年12月6日：半分売りの買い戻しで「いまも買える候補か」を見る
             _slc = {}
 
             def _day_of(c_, d_):
@@ -6535,6 +6568,8 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
                     tg_ = _tier_prev[c_] if c_ in _tier_prev else st_.get("tier", "B")
                     if tg_ not in _sw_tiers or not st_["lots"]:
                         continue
+                    if _sw_frac and st_.get("sw_out"):
+                        continue        # 2026年12月6日：半分売りの買い戻し待ち。線でさらに売らない
                     v_ = _day_of(c_, d_ns)
                     if v_ is None:
                         continue
@@ -6577,10 +6612,22 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
                             _op1_ = _open_at(c_, d_ns)
                             if _op1_ is not None and _op1_ > sp_:
                                 sp_ = _op1_      # 20年分の追加検証9：始値がすでに売り値より上なら、始値で売れた（指値）
+                    _sell_n = shs_
+                    if _sw_frac:
+                        # 2026年12月6日：半分売り。100株単位に切り捨て。売れる株数が0（100株しかない）なら売らない
+                        _lotf_ = 100 if tier_budget else 1
+                        _sell_n = int(shs_ * _sw_frac // _lotf_) * _lotf_
+                        if _sell_n <= 0 or _sell_n >= shs_:
+                            diag["sw_half_skip"] = diag.get("sw_half_skip", 0) + 1
+                            continue
                     _n0 = len(trades)
                     if _ex_ns is not None and d_ns >= _ex_ns and not (_sw_divfix and st_.get("no_div_mi") == mi):
-                        _div_pending.append((c_, shs_))     # 権利付き最終日まで持っていたので、配当は受け取る
-                    _sell_shares(c_, st_, shs_, sp_, dt)
+                        _div_pending.append((c_, _sell_n))     # 権利付き最終日まで持っていたので、配当は受け取る
+                    elif _ent is not None and c_ in _ent:
+                        # 2026年12月6日：配当の権利を月のはじめの株数でつける形（div_entitle_start）では、
+                        #   権利落ち日より前に売った分を、月のはじめの株数から引く（その月の配当は受け取らない）
+                        _ent[c_] = max(0, _ent[c_] - _sell_n)
+                    _sell_shares(c_, st_, _sell_n, sp_, dt)
                     for tr_ in trades[_n0:]:
                         tr_["day"] = pd.Timestamp(d_ns)
                     diag["range_sells"] = diag.get("range_sells", 0) + 1
@@ -6590,9 +6637,53 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
                         diag.setdefault("sw_exits", []).append((c_, st_.get("sw_day0"), d_ns,
                                                                 sp_ * (1 - slip) * (1 - fee) / avg_ - 1,
                                                                 "順張りの売り" if _sw_trend else "上の線"))
+                    if _sw_frac:
+                        # 半分売り：残りは持ち続ける。売った株数と売値を覚えておく（買い戻し用）
+                        st_["sw_out"] = {"sh": _sell_n, "px": float(sp_), "d": d_ns, "mi": mi}
+                        diag["sw_half_sells"] = diag.get("sw_half_sells", 0) + 1
+                        _sold_on[c_] = d_ns
+                        continue
                     swing_sold[c_] = mi
                     _sold_on[c_] = d_ns
                     _close(c_, st_, mi, "うねりで売却")
+                if _sw_frac:
+                    # 2026年12月6日：半分売りの買い戻し。上に抜けたとき（rebuy_up）を先に見て、次に下の線を見る。売った日のうちは買い戻さない
+                    for c_ in list(pos.keys()):
+                        st_ = pos[c_]
+                        so_ = st_.get("sw_out")
+                        if not so_ or _sold_on.get(c_) == d_ns or not st_["lots"]:
+                            continue
+                        v_ = _day_of(c_, d_ns)
+                        if v_ is None:
+                            continue
+                        cl_, sp_, bp_, ok_, hi_, lo_ = v_
+                        if _sw_reup > 0 and cl_ >= float(so_["px"]) * (1.0 + _sw_reup):
+                            _bpx_, _how_ = cl_, "sw_rebuy_up"
+                        elif ok_ and lo_ <= bp_ and c_ in _elig_codes:
+                            _bpx_, _how_ = bp_, "sw_rebuy_line"
+                        else:
+                            continue
+                        _lotf_ = 100 if tier_budget else 1
+                        _be_ = _bpx_ * (1 + slip) * (1 + fee)
+                        _nb_ = int(min(int(so_["sh"]) // _lotf_, max(0.0, cash - _reserved) // (_lotf_ * _be_))) * _lotf_
+                        if _nb_ <= 0:
+                            diag["sw_rebuy_nocash"] = diag.get("sw_rebuy_nocash", 0) + 1
+                            continue
+                        cash -= _nb_ * _be_
+                        diag["fee"] = diag.get("fee", 0.0) + _nb_ * _bpx_ * (slip + fee)
+                        _s0_ = sum(s for s, _ in st_["lots"])
+                        _c0_ = sum(s * p_ for s, p_ in st_["lots"])
+                        st_["lots"] = [(_s0_ + _nb_, (_c0_ + _nb_ * _be_) / (_s0_ + _nb_))]     # 取得単価は平均でまとめる（特定口座と同じ）
+                        st_["cost_sum"] = st_.get("cost_sum", 0.0) + _nb_ * _be_
+                        st_["sh_sum"] = st_.get("sh_sum", 0) + _nb_
+                        trades.append({"code": c_, "date": dt, "side": "buy", "price": _bpx_, "shares": _nb_,
+                                       "day": pd.Timestamp(d_ns)})
+                        if _ent is not None and (_ex_ns is None or d_ns < _ex_ns):
+                            _ent[c_] = _ent.get(c_, 0) + _nb_      # 権利落ち日より前に買い戻したので、この月の配当を受け取る
+                        diag[_how_] = diag.get(_how_, 0) + 1
+                        diag["sw_rebuy_gap_sum"] = diag.get("sw_rebuy_gap_sum", 0.0) + (_bpx_ / float(so_["px"]) - 1.0)
+                        diag.setdefault("sw_out_months", []).append(mi - int(so_["mi"]))
+                        st_.pop("sw_out", None)
                 for _o, _np, c_, tg_ in ([] if swing_daily.get("no_buy") else _elig):
                     if c_ in pos or _sold_on.get(c_) == d_ns:
                         continue
@@ -6657,6 +6748,8 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
                                "cost_sum": sh_ * be_, "sh_sum": sh_, "origin": "swing"}
                     if _ex_ns is not None and d_ns >= _ex_ns:
                         pos[c_]["no_div_mi"] = mi        # 権利落ちのあとに買ったので、この月の配当は受け取らない
+                    elif _ent is not None:
+                        _ent[c_] = _ent.get(c_, 0) + sh_     # 2026年12月6日：権利落ち日より前に買ったので、この月の配当を受け取る（div_entitle_start）
                     diag["opened"] += 1
                     opened_at[c_] = mi
                     diag["tier_opened"][tg_] = diag["tier_opened"].get(tg_, 0) + 1
@@ -6672,6 +6765,9 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
                             # 買った日のうちに損切りの値段まで下がっていた。どちらが先か分からないので、買ってから下がったことにする
                             # （でたらめな値段が損切りの値段より下なら、その値段で売る）
                             _sw_stop_out(c_, pos[c_], min(_stp_, bp_), d_ns)
+
+        if _sw_frac:
+            diag["sw_out_now"] = sum(1 for s_ in pos.values() if s_.get("sw_out"))     # 買い戻し待ちの持ち株の数（最後の月の値が残る）
 
         # ── 売り ──
         for code in list(pos.keys()):
@@ -7912,6 +8008,8 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
                 for code, st in pos.items():
                     if code not in day.index or not st["lots"]:
                         continue
+                    if st.get("sw_out"):
+                        continue        # 2026年12月6日：うねりで半分売って買い戻しを待っている持ち株は、月末に買い増さない
                     row = day.loc[code]
                     if use_screen and not screen_ok(row):
                         continue
@@ -7976,6 +8074,8 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
                 for code, st in pos.items():
                     if code not in day.index or not st["lots"]:
                         continue
+                    if st.get("sw_out"):
+                        continue        # 2026年12月6日：うねりで半分売って買い戻しを待っている持ち株は、月末に買い増さない
                     row = day.loc[code]
                     if use_screen and not screen_ok(row):
                         continue
@@ -11070,6 +11170,77 @@ def spec2_report(gf: pd.DataFrame, cond_cols: list, args) -> dict:
     else:
         print("    どれも変えない。本番の形のまま教え、AI 点検キットで手伝う")
     print("  （約8年・1つの期間で、本番の決まりを作ってきた期間。「配当を守る会社」はいまの一覧＝後出し。結果は公開しない）")
+    return res
+
+
+def uneri_half_report(gf: pd.DataFrame, cond_cols: list, args) -> dict:
+    """うねりの半分売りを本番と比べる（2026年12月6日。計画は uneri_half_plan_2026-12-06）。"""
+    cap_ = float(args.capital)
+    print("\n【うねりの半分売り：本番と比べる】（9年分・24条件。計画は uneri_half_plan_2026-12-06）")
+    print(f"  元本 {cap_ / 1e4:,.0f}万円")
+    print("  判定の線（多少の差） … M と比べて、清算後年率の差の平均 −0.3pt 以上・いちばん悪い条件の差 −2.0pt 以上・評価額年率の差の平均 −0.3pt 以上。"
+          "判定するのは U2（元本1,000万円の実行）。ほかは参考")
+    print("  予想 … U1 は −0.5〜−2.0pt で通らない／U2 は −0.6〜0.0pt で通る方に55％／U3 は U2 と ±0.3pt／U4 は U1 と U2 の間／"
+          "U5 は U2 より少し悪い／半分売りは年2〜6回／300万円は U2 が M と ±0.2pt")
+
+    def cat(x):
+        if x.empty:
+            return "—"
+        w, l, m = float((x > 0).mean()), float((x < 0).mean()), float(x.mean())
+        if w >= 0.85 and m >= 1.0:
+            return "良い"
+        if l >= 0.85:
+            return "悪い"
+        if m >= -0.5 and float(x.min()) >= -1.0 and l < 0.85:
+            return "同じくらい"
+        return "決められない"
+
+    def mean_(g_, c):
+        return float(g_[c].mean()) if c in g_.columns else float("nan")
+
+    pl = gf.pivot_table(index=cond_cols, columns="ルール", values="清算後年率")
+    pm = gf.pivot_table(index=cond_cols, columns="ルール", values="評価額年率")
+    print(f"\n  {'形':<30}{'清算後':>8}{'最悪':>8}{'評価額':>8}{'最大下落':>9}{'受取配当':>9}{'保有':>6}{'現金':>7}{'1306':>7}{'売り/年':>8}{'買い/年':>8}")
+    for k_, n_, sh_ in UN_ROWS:
+        g_ = gf[gf["ルール"] == VARIANTS[n_]["label"]]
+        if g_.empty:
+            print(f"  {k_} {sh_} … 結果なし")
+            continue
+        print(f"  {(k_ + ' ' + sh_):<30}{g_['清算後年率'].mean():>7.1f}％{g_['清算後年率'].min():>7.1f}％{g_['評価額年率'].mean():>7.1f}％"
+              f"{g_['最大下落'].mean():>8.1f}％{mean_(g_, '受取配当'):>8.2f}％{mean_(g_, '平均保有銘柄'):>6.1f}"
+              f"{mean_(g_, '現金比率'):>6.0f}％{mean_(g_, '1306比率'):>6.0f}％{g_['売り/年'].mean():>8.1f}{g_['買い/年'].mean():>8.1f}")
+    print(f"\n  うねりの中身（1年あたりの回数。24条件の平均） … {'形':<6}{'線で売った':>8}{'うち半分売り':>9}{'100株で見送り':>10}{'下の線で買い戻し':>11}{'上で買い戻し':>9}"
+          f"{'現金不足':>7}{'下の線で新しく買い':>12}{'売り1回の益':>9}{'買い戻しの値（売値比）':>14}{'待った月数':>8}{'最後に待ち':>8}")
+    for k_, n_, sh_ in UN_ROWS[1:]:
+        g_ = gf[gf["ルール"] == VARIANTS[n_]["label"]]
+        if g_.empty:
+            continue
+        yy_ = g_["期間"].map(lambda sp: max((pd.Timestamp(sp.split("〜")[1]) - pd.Timestamp(sp.split("〜")[0])).days / 365.25, 0.5))
+
+        def py_(c):
+            return float((g_[c] / yy_).mean()) if c in g_.columns else float("nan")
+        print(f"                                                 {k_:<6}{py_('うねり売り'):>9.1f}{py_('u半分売り'):>11.1f}{py_('u見送り_100株'):>13.1f}{py_('u買い戻し_線'):>14.1f}"
+              f"{py_('u買い戻し_上'):>12.1f}{py_('u現金不足'):>9.1f}{py_('底で買い'):>14.1f}{mean_(g_, 'うねり1回の益') * 100:>+11.1f}％"
+              f"{mean_(g_, 'u買い戻しの値') * 100:>+14.1f}％{mean_(g_, 'u待った月数'):>10.1f}{mean_(g_, 'u買い戻し待ち'):>9.1f}")
+    res = {}
+    print(f"\n  本番との差 … {'比べ':<12}{'平均の差':>9}{'最悪の差':>9}{'評価額の差':>10}{'上回った':>8}  判定の言葉・多少の差")
+    for k_, n_, sh_ in UN_ROWS[1:]:
+        La, Lb = VARIANTS[n_]["label"], VARIANTS["au_m"]["label"]
+        if La not in pl.columns or Lb not in pl.columns:
+            print(f"           {k_} − M … 結果なし")
+            continue
+        d_ = (pl[La] - pl[Lb]).dropna()
+        dm_ = (pm[La] - pm[Lb]).dropna()
+        ok_ = hold2_pass(d_, dm_)
+        res[k_] = (ok_, float(d_.mean()), float(d_.min()), float(dm_.mean()), cat(d_))
+        print(f"           {(k_ + ' − M'):<14}{d_.mean():>+8.2f}{d_.min():>+9.2f}{dm_.mean():>+10.2f}{float((d_ > 0).mean()) * 100:>7.0f}％  {cat(d_)}・{'通る' if ok_ else '通らない'}")
+    if "U2" in res:
+        print("\n  使い方（先に決めたこと。元本1,000万円の実行で判定する）")
+        if res["U2"][0]:
+            print("    U2 は通る → 半分売りは、機械的にやっても成績をほぼ変えない。別枠の決まり（下書き）の売る量を「半分まで」にする案を強める。本編には入れない")
+        else:
+            print("    U2 は通らない → 半分でも、機械的にやると成績を落とす。別枠は「実験の記録」のまま。「半分まで」は損を小さくする理由だけで残す")
+    print("  （約8年・1つの期間で、本番の決まりを作ってきた期間。機械の線は目で決めるうねりと同じではない。結果は公開しない）")
     return res
 
 
@@ -19611,6 +19782,14 @@ def main() -> int:
         args.audit_fix, args.liq_metric, args.grid = True, True, True
         args.only = "au_v4,au_m,au_v1,au_v2,au_v3,au_mpit,au_v4pit"
         log.info("仕様 v2 の確かめ：予想配当は本番 v5.2 の選び方。比べるルール %s", args.only)
+    args.uneri_half = False
+    if (args.only or "").strip() == "uneri_half":
+        # 2026年12月6日：うねりの半分売り。計画は uneri_half_plan_2026-12-06
+        globals()["FORECAST_V52"] = True
+        args.uneri_half = True
+        args.audit_fix, args.liq_metric, args.grid = True, True, True
+        args.only = "au_u2,au_m,au_u1,au_u3,au_u4,au_u5"
+        log.info("うねりの半分売りの確かめ：予想配当は本番 v5.2 の選び方。比べるルール %s", args.only)
     args.near_test = False
     if (args.only or "").strip() == "near_test":
         args.near_test, args.liq_metric, args.grid = True, True, True
@@ -21767,6 +21946,13 @@ def main() -> int:
                                 "待った回数": d_.get("emg_waits", 0),
                                 "持った回数": d_.get("emg_holds", 0),
                                 "半分売り": d_.get("emg_half", 0),
+                                # 2026年12月6日：うねりの半分売り（半分売った回数・100株で見送り・買い戻し・最後に買い戻し待ちの数）
+                                "u半分売り": d_.get("sw_half_sells", 0), "u見送り_100株": d_.get("sw_half_skip", 0),
+                                "u買い戻し_線": d_.get("sw_rebuy_line", 0), "u買い戻し_上": d_.get("sw_rebuy_up", 0),
+                                "u買い戻し待ち": d_.get("sw_out_now", 0), "u現金不足": d_.get("sw_rebuy_nocash", 0),
+                                "u買い戻しの値": ((d_.get("sw_rebuy_gap_sum", 0.0) / (d_.get("sw_rebuy_line", 0) + d_.get("sw_rebuy_up", 0)))
+                                             if (d_.get("sw_rebuy_line", 0) + d_.get("sw_rebuy_up", 0)) else float("nan")),
+                                "u待った月数": (float(np.mean(d_["sw_out_months"])) if d_.get("sw_out_months") else float("nan")),
                                 # 2026年12月6日：note の決まりの内訳（売りの合図・12月の見直し・買い増しの見送り・飛ばした回数）
                                 "n売_減配": d_.get("note_x_cut", 0), "n売_赤字": d_.get("note_x_loss", 0),
                                 "n売_無配": d_.get("note_x_zero", 0), "n12月": d_.get("note_trims", 0),
@@ -23696,6 +23882,12 @@ def main() -> int:
                 spec2_report(gf, cond_cols, args)
             except Exception as e_:
                 log.exception("仕様 v2 の確かめを出せませんでした: %s", e_)
+
+        if getattr(args, "uneri_half", False) and nm and nm[0] == "au_u2":
+            try:
+                uneri_half_report(gf, cond_cols, args)
+            except Exception as e_:
+                log.exception("うねりの半分売りの確かめを出せませんでした: %s", e_)
 
         if getattr(args, "spec_v1", False) and nm and nm[0] == "r_a":
             try:
