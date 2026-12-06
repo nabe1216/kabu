@@ -2420,6 +2420,19 @@ NT_ROWS = (("NU", "nt_u", "範囲を本番と同じに"), ("NS", "nt_s", "条件
            ("NR", "nt_r", "揃え直し・買い増し・損出しを本番と同じに"), ("NA", "nt_a", "目標を毎年12月に計算し直す"))
 NOTE_INFO: dict = {}             # note の検証：市場の平均利回りの定義・候補の数など（報告に出す）
 SPEC_INFO: dict = {}             # 2026年12月6日：仕様 v1 の列の要約（spec_report で使う）
+# ── 2026年12月6日：仕様 v2（本番の決まりを note で教える）の、読者向けに形を変える候補。計画は spec_v2_check_plan_2026-12-06 ──
+_AU_M_KW = dict(exec_next=True, div_pay_lag=3, div_entitle_start=True)
+VARIANTS.update({
+    "au_v1": _lab_rule("V1 M＋データなし（配当性向・割高さ・自己資本比率）は見送る", **_AU_M_KW, **dict(_AU_BASE, screen_col="screen_v2b")),
+    "au_v2": _lab_rule("V2 M＋配当の予想が未定は見送る", **_AU_M_KW, **dict(_AU_BASE, screen_col="screen_v2a")),
+    "au_v3": _lab_rule("V3 M＋業界トップを Core30・Large70 に", **_AU_M_KW, **dict(_AU_BASE, tier_col="tier_v2_ref")),
+    "au_v4": _lab_rule("V4 V1＋V2＋V3（読者向けの形）", **_AU_M_KW, **dict(_AU_BASE, screen_col="screen_v2", tier_col="tier_v2_ref")),
+    "au_v4pit": _lab_rule("V4_pit V4・一覧なし", **_AU_M_KW, **dict(_AU_BASE, screen_col="screen_v2", tier_col="tier_v2_np")),
+})
+SPEC2_ROWS = (("M", "au_m", "検証の決まり（本番）"), ("V1", "au_v1", "データなしは見送る"), ("V2", "au_v2", "予想が未定は見送る"),
+              ("V3", "au_v3", "業界トップを Core30・Large70 に"), ("V4", "au_v4", "V1＋V2＋V3（読者向けの形）"),
+              ("M_pit", "au_mpit", "M・一覧なし"), ("V4_pit", "au_v4pit", "V4・一覧なし"))
+SPEC2_INFO: dict = {}            # 仕様 v2 の列の要約（spec2_report で使う）
 LS_ROWS = (("WA", "sw_wa", "うねり20日をいつも（参考）"), ("WB", "sw_wb", "うねり20日を横ばいだけ"), ("WC", "sw_wc", "うねり60日を横ばいだけ"))
 YR_ROWS = (("Y2", "ye_y2", "利回り2.0％割れ（いつも・参考）"), ("YS", "yr_ys", "2.0％割れ・横ばいの時期だけ"),
            ("YH", "yr_yh", "2.0％割れ・大きく上がったあとだけ"), ("YM", "yr_ym", "2.5％割れ・相場全体が割高なときだけ"))
@@ -10894,6 +10907,170 @@ def add_note_columns(store: dict, panel: pd.DataFrame) -> pd.DataFrame:
              SPEC_INFO["cand"][0], SPEC_INFO["cand"][2], SPEC_INFO["cand"][1], SPEC_INFO["cand"][3], SPEC_INFO["s_med"],
              SPEC_INFO["rate"]["r_c1"], SPEC_INFO["rate"]["r_c2"], SPEC_INFO["rate"]["r_c3"], SPEC_INFO["rate"]["r_c4"])
     return p
+
+
+def fc_und_timeline(stmts: list) -> list:
+    """（開示日, 配当の予想が未定か）の並び（2026年12月6日。仕様 v2 の V2）。
+    決算短信：本決算型は来期の欄（NxFDivAnn）、四半期は今期の欄（FDivAnn）が空なら未定（0円は無配の予想で、未定ではない）。
+    予想の修正のお知らせ：年間の予想（FDivAnn）があれば未定ではない。空なら、配当については何も言っていないので前のまま。"""
+    out = []
+    for i_, s in enumerate(stmts or []):
+        d = pdate(s.get("DiscDate")) or pdate(s.get("CurPerEn"))
+        if d is None:
+            continue
+        if _is_rev_row(s):
+            v = fnum(s.get("FDivAnn"))
+            if v is not None and v >= 0:
+                out.append((pd.Timestamp(d), i_, False))
+            continue
+        per = s.get("CurPerType", "")
+        v = fnum(s.get("NxFDivAnn")) if per in ("FY", "4Q") else fnum(s.get("FDivAnn"))
+        out.append((pd.Timestamp(d), i_, not (v is not None and v >= 0)))
+    out.sort(key=lambda x: (x[0], x[1]))
+    return [(a_, c_) for a_, _, c_ in out]
+
+
+def add_spec2_columns(store: dict, panel: pd.DataFrame) -> pd.DataFrame:
+    """仕様 v2 の、読者向けに形を変える候補の列（2026年12月6日。計画は spec_v2_check_plan_2026-12-06）。
+    fc_und … その月末までのいちばん新しい開示で、配当の予想が未定
+    screen_v2b … 本番の8条件（免除なし）＋配当性向・割高さ・自己資本比率が「データなし」なら不合格（V1）
+    screen_v2a … 本番の8条件（免除なし）＋予想が未定なら不合格（V2） ／ screen_v2 … 両方（V4）
+    tier_v2_ref … 業界トップを「その月末の Core30・Large70」にした Tier（配当を守る会社はいまの一覧） ／ tier_v2_np … 一覧なし"""
+    global SPEC2_INFO
+    p = panel.reset_index(drop=True).copy()
+    n = len(p)
+    und = np.zeros(n, dtype=bool)
+    st_all = store.get("stmts", {}) or {}
+    for code, g in p.groupby("code", sort=False):
+        tl = fc_und_timeline(st_all.get(code, []) or [])
+        if not tl:
+            continue
+        dts_ = np.array([t_[0].value for t_ in tl], dtype="int64")
+        fl_ = np.array([t_[1] for t_ in tl], dtype=bool)
+        gd_ = g["date"].to_numpy(dtype="datetime64[ns]").astype("int64")
+        k_ = np.searchsorted(dts_, gd_, side="right") - 1
+        ok_ = k_ >= 0
+        und[g.index.to_numpy()[ok_]] = fl_[k_[ok_]]
+    p["fc_und"] = und
+    exempt_eq = {"銀行業", "証券、商品先物取引業", "保険業", "その他金融業", "不動産業"}
+    eps = pd.to_numeric(p["eps"], errors="coerce")
+    bps = pd.to_numeric(p["bps"], errors="coerce")
+    pay = p["payout"].where(p["payout"].notna(), pd.to_numeric(p["dps"], errors="coerce") / eps.where(eps > 0))
+    sec = p["sector"].fillna("").astype(str) if "sector" in p.columns else pd.Series("", index=p.index)
+    pay_none = pd.to_numeric(pay, errors="coerce").isna()
+    val_none = eps.isna() | bps.isna()
+    eq_none = (~sec.isin(exempt_eq)) & pd.to_numeric(p["eqar"], errors="coerce").isna()
+    miss = (pay_none | val_none | eq_none).to_numpy()
+    base = p["screen_pass_np"].astype(bool).to_numpy()
+    p["v2_miss"] = miss
+    p["screen_v2b"] = base & ~miss
+    p["screen_v2a"] = base & ~und
+    p["screen_v2"] = base & ~miss & ~und
+    live = p["in_uni_live"].astype(bool).to_numpy() if "in_uni_live" in p.columns else np.ones(n, dtype=bool)
+    scale = p["scale_pit"].fillna("").astype(str) if "scale_pit" in p.columns else pd.Series("", index=p.index)
+    lead2 = scale.isin({"TOPIX Core30", "TOPIX Large70"}).to_numpy() & live
+    qn = p["code"].isin(EX_NIKKEI30_NOW | EX_DECLARED_NOW).to_numpy()
+    p["tier_v2_ref"] = np.where(lead2 & qn, "S", np.where(lead2 | qn, "A", "B"))
+    p["tier_v2_np"] = np.where(lead2, "A", "B")
+    y3 = (pd.to_numeric(p["yield"], errors="coerce") >= 3.0).fillna(False).to_numpy()
+    cand = base & y3 & live
+    yr = pd.to_datetime(p["date"]).dt.year.to_numpy()
+
+    def _by_year(mask):
+        o = {}
+        for y_ in sorted(set(yr[cand].tolist())):
+            m_ = cand & (yr == y_)
+            o[int(y_)] = float(mask[m_].mean() * 100) if m_.any() else float("nan")
+        return o
+    lead1 = (p["tier_live_np"].astype(str) == "A").to_numpy() if "tier_live_np" in p.columns else np.zeros(n, dtype=bool)
+    same = (p["tier_audit_ref"].astype(str).to_numpy() == p["tier_v2_ref"].astype(str).to_numpy()) if "tier_audit_ref" in p.columns else np.zeros(n, dtype=bool)
+    nd = max(1, p["date"].nunique())
+    SPEC2_INFO = {
+        "cand_n": float(cand.sum() / nd),
+        "und_all": float(und[cand].mean() * 100) if cand.any() else float("nan"),
+        "miss_all": float(miss[cand].mean() * 100) if cand.any() else float("nan"),
+        "und_year": _by_year(und), "miss_year": _by_year(miss),
+        "tier_same": float(same[cand].mean() * 100) if cand.any() else float("nan"),
+        "lead1_n": float((lead1 & live).sum() / nd), "lead2_n": float(lead2.sum() / nd),
+        "tier_cnt": {k_: (float(((p["tier_audit_ref"].astype(str).to_numpy() == k_) & cand).sum() / nd) if "tier_audit_ref" in p.columns else float("nan"),
+                          float(((p["tier_v2_ref"].astype(str).to_numpy() == k_) & cand).sum() / nd)) for k_ in ("S", "A", "B")},
+    }
+    log.info("  仕様 v2 の列 … 候補（8条件・利回り3％以上）は月に平均 %.0f社。そのうち予想が未定 %.1f％・データなし %.1f％。"
+             "Tier が本番と同じ %.0f％。業界トップは本番 %.0f社 → Core30・Large70 %.0f社（月の平均）",
+             SPEC2_INFO["cand_n"], SPEC2_INFO["und_all"], SPEC2_INFO["miss_all"], SPEC2_INFO["tier_same"],
+             SPEC2_INFO["lead1_n"], SPEC2_INFO["lead2_n"])
+    return p
+
+
+def spec2_report(gf: pd.DataFrame, cond_cols: list, args) -> dict:
+    """仕様 v2 の、読者向けに形を変える候補を本番と比べる（2026年12月6日。計画は spec_v2_check_plan_2026-12-06）。"""
+    I = SPEC2_INFO or {}
+    cap_ = float(args.capital)
+    print("\n【仕様 v2：読者向けに形を変える候補を本番と比べる】（9年分・24条件。計画は spec_v2_check_plan_2026-12-06）")
+    print(f"  元本 {cap_ / 1e4:,.0f}万円")
+    print("  判定の線（多少の差） … M と比べて、清算後年率の差の平均 −0.3pt 以上・いちばん悪い条件の差 −2.0pt 以上・評価額年率の差の平均 −0.3pt 以上。"
+          "元本1,000万円の実行で通った候補だけ変える。300万円は参考（平均の差が −1.0pt を下回ったら相談）")
+    print("  予想 … V1 は ±0.1pt で通る／V2 は −0.3〜−1.0pt で通らない方に6割／V3 は −0.5〜+0.5pt で五分五分／V4 は V2 に引かれて通らない")
+    if I:
+        print(f"\n  候補（8条件を通り利回り3％以上） … 月に平均 {I['cand_n']:.0f}社。そのうち、予想が未定 {I['und_all']:.1f}％・データなし {I['miss_all']:.1f}％")
+        print("    年ごと（予想が未定／データなし） … " + "・".join(
+            f"{y_} {I['und_year'][y_]:.0f}％／{I['miss_year'].get(y_, float('nan')):.0f}％" for y_ in sorted(I["und_year"])))
+        print(f"    業界トップ … 本番の形 {I['lead1_n']:.0f}社 → Core30・Large70 {I['lead2_n']:.0f}社（月の平均）。候補のうち Tier が本番と同じ {I['tier_same']:.0f}％")
+        print("    候補の Tier の数（月の平均。本番 → 変えた形） … " + "・".join(
+            f"{k_} {I['tier_cnt'][k_][0]:.1f} → {I['tier_cnt'][k_][1]:.1f}" for k_ in ("S", "A", "B")))
+
+    def cat(x):
+        if x.empty:
+            return "—"
+        w, l, m = float((x > 0).mean()), float((x < 0).mean()), float(x.mean())
+        if w >= 0.85 and m >= 1.0:
+            return "良い"
+        if l >= 0.85:
+            return "悪い"
+        if m >= -0.5 and float(x.min()) >= -1.0 and l < 0.85:
+            return "同じくらい"
+        return "決められない"
+
+    def mean_(g_, c):
+        return float(g_[c].mean()) if c in g_.columns else float("nan")
+
+    pl = gf.pivot_table(index=cond_cols, columns="ルール", values="清算後年率")
+    pm = gf.pivot_table(index=cond_cols, columns="ルール", values="評価額年率")
+    print(f"\n  {'形':<34}{'清算後':>8}{'最悪':>8}{'評価額':>8}{'最大下落':>9}{'受取配当':>9}{'保有':>6}{'現金':>7}{'1306':>7}{'売り/年':>8}{'買い/年':>8}")
+    for k_, n_, sh_ in SPEC2_ROWS:
+        g_ = gf[gf["ルール"] == VARIANTS[n_]["label"]]
+        if g_.empty:
+            print(f"  {k_} {sh_} … 結果なし")
+            continue
+        print(f"  {(k_ + ' ' + sh_):<34}{g_['清算後年率'].mean():>7.1f}％{g_['清算後年率'].min():>7.1f}％{g_['評価額年率'].mean():>7.1f}％"
+              f"{g_['最大下落'].mean():>8.1f}％{mean_(g_, '受取配当'):>8.2f}％{mean_(g_, '平均保有銘柄'):>6.1f}"
+              f"{mean_(g_, '現金比率'):>6.0f}％{mean_(g_, '1306比率'):>6.0f}％{g_['売り/年'].mean():>8.1f}{g_['買い/年'].mean():>8.1f}")
+    res = {}
+    print(f"\n  本番との差 … {'比べ':<22}{'平均の差':>9}{'最悪の差':>9}{'評価額の差':>10}{'上回った':>8}  判定の言葉・多少の差")
+    for k_, a_, b_ in (("V1 − M", "au_v1", "au_m"), ("V2 − M", "au_v2", "au_m"), ("V3 − M", "au_v3", "au_m"),
+                       ("V4 − M", "au_v4", "au_m"), ("V4_pit − M_pit（参考）", "au_v4pit", "au_mpit")):
+        La, Lb = VARIANTS[a_]["label"], VARIANTS[b_]["label"]
+        if La not in pl.columns or Lb not in pl.columns:
+            print(f"           {k_} … 結果なし")
+            continue
+        d_ = (pl[La] - pl[Lb]).dropna()
+        dm_ = (pm[La] - pm[Lb]).dropna()
+        ok_ = hold2_pass(d_, dm_)
+        res[k_] = (ok_, float(d_.mean()), float(d_.min()), float(dm_.mean()))
+        print(f"           {k_:<24}{d_.mean():>+8.2f}{d_.min():>+9.2f}{dm_.mean():>+10.2f}{float((d_ > 0).mean()) * 100:>7.0f}％  {cat(d_)}・{'通る' if ok_ else '通らない'}")
+    print("\n  使い方（先に決めたこと。元本1,000万円の実行で判定する）")
+    ok3 = [k_ for k_ in ("V1 − M", "V2 − M", "V3 − M") if res.get(k_, (False,))[0]]
+    ng3 = [k_ for k_ in ("V1 − M", "V2 − M", "V3 − M") if k_ in res and not res[k_][0]]
+    print(f"    通った候補 … {'・'.join(x.split(' ')[0] for x in ok3) or 'なし'} ／ 通らなかった候補 … {'・'.join(x.split(' ')[0] for x in ng3) or 'なし'}")
+    if len(ok3) == 3:
+        v4 = res.get("V4 − M", (False,))[0]
+        print(f"    3つとも通った → V4（合わせた形）は{'通る。読者向けの形は V4' if v4 else '通らない。通った候補を1つずつ外した形を追加で回す'}")
+    elif ok3:
+        print("    通った候補だけ変える。組み合わせが V4 と違うので、その組み合わせを1本追加で回して線を確かめる（1つだけなら追加は不要）")
+    else:
+        print("    どれも変えない。本番の形のまま教え、AI 点検キットで手伝う")
+    print("  （約8年・1つの期間で、本番の決まりを作ってきた期間。「配当を守る会社」はいまの一覧＝後出し。結果は公開しない）")
+    return res
 
 
 def note_report(gf: pd.DataFrame, cond_cols: list, pn: pd.DataFrame, span) -> dict:
@@ -19426,6 +19603,14 @@ def main() -> int:
         args.audit_fix, args.liq_metric, args.grid = True, True, True
         args.only = "r_a,au_m,r_b,r_apit,r_bpit,au_mpit,nt_n"
         log.info("仕様 v1 の確かめ：予想配当は本番 v5.2 の選び方。比べるルール %s", args.only)
+    args.spec_v2 = False
+    if (args.only or "").strip() == "spec_v2":
+        # 2026年12月6日：仕様 v2（本番の決まりを note で教える）の、読者向けに形を変える候補。計画は spec_v2_check_plan_2026-12-06
+        globals()["FORECAST_V52"] = True
+        args.spec_v2 = True
+        args.audit_fix, args.liq_metric, args.grid = True, True, True
+        args.only = "au_v4,au_m,au_v1,au_v2,au_v3,au_mpit,au_v4pit"
+        log.info("仕様 v2 の確かめ：予想配当は本番 v5.2 の選び方。比べるルール %s", args.only)
     args.near_test = False
     if (args.only or "").strip() == "near_test":
         args.near_test, args.liq_metric, args.grid = True, True, True
@@ -21411,6 +21596,10 @@ def main() -> int:
             # 2026年12月6日：note の決まりの判定の列（分割・併合の基準を直した計算＝パネルと同じ形で作る）
             for lb_ in lbs_:
                 panels[lb_] = lab16_with_fix(lambda p_=panels[lb_]: add_note_columns(store, p_))
+        if getattr(args, "spec_v2", False):
+            # 2026年12月6日：仕様 v2 の、読者向けに形を変える候補の列
+            for lb_ in lbs_:
+                panels[lb_] = add_spec2_columns(store, panels[lb_])
 
         # 20年分の追加検証8：月末ごとの「下げ相場」を、総当たりの前に決めておく（下げ相場で切り替えるルールが使う）。
         #   その月末までの TOPIX（1306）の値だけで決める。最後の月末は、日々の株価の取り直しで変わりうるので使わない
@@ -23501,6 +23690,12 @@ def main() -> int:
                 audit_report(gf, cond_cols, panels[lbs_[0]], wins, args, (d0_, d1_))
             except Exception as e_:
                 log.exception("仕様どおりに直した現行ルールの再試算を出せませんでした: %s", e_)
+
+        if getattr(args, "spec_v2", False) and nm and nm[0] == "au_v4":
+            try:
+                spec2_report(gf, cond_cols, args)
+            except Exception as e_:
+                log.exception("仕様 v2 の確かめを出せませんでした: %s", e_)
 
         if getattr(args, "spec_v1", False) and nm and nm[0] == "r_a":
             try:
