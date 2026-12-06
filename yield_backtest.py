@@ -2470,6 +2470,16 @@ VX_ROWS = (("M", "au_m", "検証の決まり（本番）"), ("P1", "au_p1", "PBR
            ("E1", "au_e1", "PER 1.4倍超"), ("E2", "au_e2", "PER 1.7倍超"), ("A3", "au_a3", "3つそろったとき"),
            ("O1", "au_o1", "利回り7割未満（参考）"), ("O2", "au_o2", "利回り6割未満（参考）"), ("Y2", "au_y2", "利回り2.0％割れ（参考）"))
 VALX_INFO: dict = {}             # PER・PBR の過去比の列の要約（val_exit_report で使う）
+# ── 2026年12月7日：持ち株の買い増しを、自分の取得単価で絞る。計画は cost_gate_plan_2026-12-07 ──
+VARIANTS.update({
+    "au_c1": _lab_rule("C1 M＋買い増しは株価が自分の取得単価以下のときだけ", **_AU_M_KW, **dict(_AU_BASE, topup_cost_gate="le")),
+    "au_c2": _lab_rule("C2 M＋買い増しは株価が自分の取得単価より高いときだけ（参考）", **_AU_M_KW, **dict(_AU_BASE, topup_cost_gate="gt")),
+    "au_c3": _lab_rule("C3 M＋持ち株の買い増しをしない（参考）", **_AU_M_KW, **dict(_AU_BASE, topup_cost_gate="off")),
+})
+CG_ROWS = (("M", "au_m", "取得単価を見ない（本番）"), ("C1", "au_c1", "取得単価以下のときだけ"),
+           ("C2", "au_c2", "取得単価より高いときだけ（参考）"), ("C3", "au_c3", "買い増しをしない（参考）"))
+TU_DIAG = False                  # True なら、買い増しを「取得単価より上／以下」に分けて数える（cost_gate の実行のときだけ。成績は変わらない）
+CG_LOGS: dict = {}               # 買い増しの記録（全期間・資金投入がいちばん短い条件。cost_gate_report で使う）
 UN_ROWS = (("M", "au_m", "検証の決まり（本番）"), ("U1", "au_u1", "全部売り（下の線で買い・上の線で売る）"),
            ("U2", "au_u2", "半分売り・下の線で買い戻す"), ("U3", "au_u3", "U2＋売値の5％上で買い戻す"),
            ("U4", "au_u4", "下の線で買い・半分売り"), ("U5", "au_u5", "U2 を半年線で"))
@@ -5921,6 +5931,9 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
         if "px_next" not in panel.columns:
             raise RuntimeError("px_next の列がありません。翌営業日の始値が足されていません。")
         _pxn = pd.to_numeric(panel["px_next"], errors="coerce")
+        if cfg.get("topup_cost_gate") or globals().get("TU_DIAG"):
+            # 2026年12月7日（cost_gate）：買い増しの判定に使う月末の終値を、列 px_sig に取っておく
+            panel = panel.assign(px_sig=pd.to_numeric(panel["price"], errors="coerce").to_numpy())
         panel = panel.assign(price=_pxn.where(_pxn > 0, panel["price"]).to_numpy())
     # measure: "pct"（パーセンタイル）か "z"（平均から何σ離れているか）
     measure = cfg.get("measure", "pct")
@@ -6144,6 +6157,14 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
     hv_month = int(harvest.get("month", 12)) if harvest else 0
     hv_min = float(harvest.get("min_loss", 0.0)) if harvest else 0.0
     topup = bool(cfg.get("topup", False))
+    # 2026年12月7日（cost_gate。計画は cost_gate_plan_2026-12-07）：topup_cost_gate … 買い増しを、自分の平均取得単価で絞る。
+    #   "le" … 月末の終値が平均取得単価以下のときだけ買い増す ／ "gt" … 高いときだけ ／ "off" … 持ち株の買い増しをしない
+    #   判定の値段は月末の終値（列 px_sig。なければ price）。平均取得単価は建玉の平均（手数料・約定のずれ込み。損出しで買い直すと変わる）
+    #   毎月の買い増しと、揃え直しの月の買い増しの両方にかかる。新しく買う銘柄にはかからない
+    tu_gate = cfg.get("topup_cost_gate")
+    if tu_gate not in (None, "le", "gt", "off"):
+        raise RuntimeError(f"topup_cost_gate は le・gt・off のどれかです（{tu_gate!r}）")
+    tu_diag = bool(tu_gate) or bool(globals().get("TU_DIAG"))
     # 2026年12月6日（note の決まり。計画は note_rule_plan_2026-12-06）
     #   note_p      … 候補の並びに使う値（"ty"＝実績の利回り n_ty ／ "fy"＝予想の利回り yield）。指定があれば買いの基準（entry）は使わず、
     #                 持っていない候補をすべて並べる
@@ -8054,9 +8075,10 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
         # ── 配当で買い増す ──
         # 新しく買える銘柄を買ったあと、残った現金で、目標の大きさをいちばん下回っている
         # 持ち株を買い増す。目標を超えない範囲で、買える単位（実運用なら100株）ずつ。
-        if (topup or _rb_now) and usable > 0 and pos:
+        if (topup or _rb_now) and usable > 0 and pos and tu_gate != "off":
             _lot = 100 if tier_budget else 1
             _avg_w = sum(tw.values()) / len(tw)
+            _tu_stop = set()      # 2026年12月7日（cost_gate）：取得単価の絞りで、この月に買い増しを止めた持ち株
             while True:
                 _best = None
                 for code, st in pos.items():
@@ -8095,12 +8117,24 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
                     _val = sum(sh for sh, _ in st["lots"]) * _px
                     if _tgt - _val < _lc * _px:
                         continue
+                    _gap = 0.0
+                    if tu_diag:
+                        # 月末の終値が、平均取得単価より何割上か（下ならマイナス）
+                        _sh_g = sum(sh for sh, _ in st["lots"])
+                        _avg_g = (sum(sh * p for sh, p in st["lots"]) / _sh_g) if _sh_g > 0 else 0.0
+                        _sig = row.get("px_sig")
+                        if _sig is None or _sig != _sig or float(_sig) <= 0:
+                            _sig = _px
+                        _gap = (float(_sig) / _avg_g - 1.0) if _avg_g > 0 else 0.0
+                        if (tu_gate == "le" and _gap > 0) or (tu_gate == "gt" and _gap <= 0):
+                            _tu_stop.add(code)
+                            continue
                     _ratio = _val / _tgt if _tgt > 0 else 9.9
                     if _best is None or _ratio < _best[0]:
-                        _best = (_ratio, code, _px, _buy, _tgt - _val, _lc)
+                        _best = (_ratio, code, _px, _buy, _tgt - _val, _lc, _gap)
                 if _best is None:
                     break
-                _, code, _px, _buy, _room, _lc = _best
+                _, code, _px, _buy, _room, _lc, _gap = _best
                 _n = int(min(_room // (_lc * _px), usable // (_lc * _buy)))
                 if _n <= 0:
                     break
@@ -8118,6 +8152,14 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
                 trades.append({"code": code, "date": dt, "side": "buy",
                                "price": _px, "shares": sh})
                 diag["topups"] = diag.get("topups", 0) + 1
+                if tu_diag:
+                    _kk = "above" if _gap > 0 else "below"
+                    diag["tu_" + _kk] = diag.get("tu_" + _kk, 0) + 1
+                    diag["tu_amt_" + _kk] = diag.get("tu_amt_" + _kk, 0.0) + sh * _buy
+                    diag["tu_gap_" + _kk] = diag.get("tu_gap_" + _kk, 0.0) + _gap
+                    diag.setdefault("tu_log", []).append({"code": code, "date": dt, "px": _px, "gap": _gap, "shares": sh})
+            if _tu_stop:
+                diag["tu_gate_skip"] = diag.get("tu_gate_skip", 0) + len(_tu_stop)
 
         # ── 2026年11月14日：余った現金で持ち株を買い増す（全額を株に）。上と同じやり方で、目標の fill_mult 倍まで ──
         if fill_mult > 0 and usable > 0 and pos:
@@ -11362,6 +11404,140 @@ def val_exit_report(gf: pd.DataFrame, cond_cols: list, args) -> dict:
         else:
             print("    どれも「多少の差」を通らなかった → 入れない。PER・PBR の過去比で売っても、良くならなかった")
     print("  （約8年・1つの期間で、本番の決まりを作ってきた期間。上げ相場が長く、上がった銘柄を売る形には不利な期間。結果は公開しない）")
+    return res
+
+
+def cost_gate_report(gf: pd.DataFrame, cond_cols: list, args) -> dict:
+    """持ち株の買い増しを自分の取得単価で絞る形を、本番と比べる（2026年12月7日。計画は cost_gate_plan_2026-12-07）。"""
+    cap_ = float(args.capital)
+    main_ = abs(cap_ - 10_000_000) <= 1
+    print("\n【持ち株の買い増し：自分の取得単価より高いときも買うか】（9年分・24条件。計画は cost_gate_plan_2026-12-07）")
+    print(f"  元本 {cap_ / 1e4:,.0f}万円。比べる相手は M（買い増しのとき取得単価を見ない）。判定は月末の終値と平均取得単価で、買うのは翌営業日の始値")
+    print("  判定の線 … これまでと同じ判定（清算後と評価額で分かれたら決められない）と「多少の差」（平均 −0.3pt 以上・最悪 −2.0pt 以上・評価額 −0.3pt 以上）。"
+          "判定するのは C1（元本1,000万円の実行）。C2・C3 は参考")
+    print("  予想 … M の買い増しの6〜8割は取得単価より上（平均で1〜2.5割高い）／C1 は −0.2〜−0.7pt で通らない方に6割／C2 は −0.2〜+0.1pt で通る／"
+          "C3 は −0.3〜−1.0pt で通らない／取得単価より上で買い増した回の方が、12か月後に買値より上の割合が高い（5ポイント以上）／"
+          "300万円は買い増しが半分以下で、C1 の差は ±0.3pt の中")
+
+    def cat(x):
+        if x.empty:
+            return "—"
+        w, l, m = float((x > 0).mean()), float((x < 0).mean()), float(x.mean())
+        if w >= 0.85 and m >= 1.0:
+            return "良い"
+        if l >= 0.85:
+            return "悪い"
+        if m >= -0.5 and float(x.min()) >= -1.0 and l < 0.85:
+            return "同じくらい"
+        return "決められない"
+
+    def mean_(g_, c):
+        return float(g_[c].mean()) if c in g_.columns else float("nan")
+
+    def sum_(g_, c):
+        return float(g_[c].sum()) if c in g_.columns else 0.0
+
+    def pc_(v, f="{:.0f}％"):
+        return f.format(v) if v == v else "—"
+
+    pl = gf.pivot_table(index=cond_cols, columns="ルール", values="清算後年率")
+    pm = gf.pivot_table(index=cond_cols, columns="ルール", values="評価額年率")
+    print(f"\n  {'形':<24}{'清算後':>8}{'最悪':>8}{'評価額':>8}{'最大下落':>9}{'受取配当':>9}{'保有':>6}{'1306':>6}{'売り/年':>8}{'買い/年':>8}"
+          f"{'買い増し/年':>10}{'うち取得単価より上（回数）':>14}{'（金額）':>8}{'上の回の差':>10}{'以下の回の差':>11}{'絞りで止めた/年':>12}")
+    for k_, n_, sh_ in CG_ROWS:
+        g_ = gf[gf["ルール"] == VARIANTS[n_]["label"]]
+        if g_.empty:
+            print(f"  {k_} {sh_} … 結果なし")
+            continue
+        yy_ = g_["期間"].map(lambda sp: max((pd.Timestamp(sp.split("〜")[1]) - pd.Timestamp(sp.split("〜")[0])).days / 365.25, 0.5))
+        tu_ = float((g_["買い増し"] / yy_).mean()) if "買い増し" in g_.columns else float("nan")
+        na_, nb_ = sum_(g_, "c買い増し_上"), sum_(g_, "c買い増し_以下")
+        aa_, ab_ = sum_(g_, "c買い増し額_上"), sum_(g_, "c買い増し額_以下")
+        shn_ = na_ / (na_ + nb_) * 100.0 if (na_ + nb_) > 0 else float("nan")
+        sha_ = aa_ / (aa_ + ab_) * 100.0 if (aa_ + ab_) > 0 else float("nan")
+        ga_ = sum_(g_, "c差_上の合計") / na_ * 100.0 if na_ > 0 else float("nan")
+        gb_ = sum_(g_, "c差_以下の合計") / nb_ * 100.0 if nb_ > 0 else float("nan")
+        sk_ = float((g_["c止めた"] / yy_).mean()) if "c止めた" in g_.columns else float("nan")
+        print(f"  {(k_ + ' ' + sh_):<24}{g_['清算後年率'].mean():>7.1f}％{g_['清算後年率'].min():>7.1f}％{g_['評価額年率'].mean():>7.1f}％"
+              f"{g_['最大下落'].mean():>8.1f}％{mean_(g_, '受取配当'):>8.2f}％{mean_(g_, '平均保有銘柄'):>6.1f}{mean_(g_, '1306比率'):>5.0f}％"
+              f"{g_['売り/年'].mean():>8.1f}{g_['買い/年'].mean():>8.1f}{tu_:>10.1f}{pc_(shn_):>14}{pc_(sha_):>10}"
+              f"{pc_(ga_, '{:+.1f}％'):>12}{pc_(gb_, '{:+.1f}％'):>12}{sk_:>12.1f}")
+    print("  （上の回の差・以下の回の差 … 買い増しを決めた月末の終値が、自分の平均取得単価より何％上・下だったかの平均。"
+          "絞りで止めた … 絞りがなければ買い増しの対象だった持ち株の、のべの数）")
+    res = {}
+    print(f"\n  本番との差 … {'比べ':<14}{'平均の差':>9}{'最悪の差':>9}{'評価額の差':>10}{'上回った':>8}  判定・多少の差")
+    L0 = VARIANTS["au_m"]["label"]
+    for k_, n_, sh_ in CG_ROWS[1:]:
+        La = VARIANTS[n_]["label"]
+        if La not in pl.columns or L0 not in pl.columns:
+            print(f"           {k_} − M … 結果なし")
+            continue
+        d_ = (pl[La] - pl[L0]).dropna()
+        dm_ = (pm[La] - pm[L0]).dropna()
+        j_, jm_ = cat(d_), cat(dm_)
+        jj = j_ if j_ == jm_ else "決められない"
+        ok_ = hold2_pass(d_, dm_)
+        res[k_] = (jj, ok_, float(d_.mean()), float(d_.min()), float(dm_.mean()))
+        print(f"           {(k_ + ' − M'):<16}{d_.mean():>+8.2f}{d_.min():>+9.2f}{dm_.mean():>+10.2f}{float((d_ > 0).mean()) * 100:>7.0f}％  "
+              f"{jj if j_ == jm_ else f'決められない（清算後「{j_}」・評価額「{jm_}」）'}・{'通る' if ok_ else '通らない'}")
+    if "C1" in res:
+        jj, ok_ = res["C1"][0], res["C1"][1]
+        if not main_:
+            print(f"\n  この実行（元本 {cap_ / 1e4:,.0f}万円）は参考。判定は元本1,000万円の実行で行う（今回の C1 − M：平均 {res['C1'][2]:+.2f}pt・{'通る' if ok_ else '通らない'}）")
+        else:
+            print("\n  使い方（先に決めたこと。C1 − M で決める）")
+            if jj == "良い":
+                print("    C1 は「良い」 → 「取得単価以下のときだけ買い増す」を、別の期間（20年分）で確かめる候補にする。本編には入れない")
+            elif jj == "悪い" or not ok_:
+                print(f"    C1 は「{jj}」・「多少の差」を{'通る' if ok_ else '通らない'} → 答えは「取得単価より高くても、条件を満たし目標を下回っていれば買い増す」（いまの決まりのまま）")
+            else:
+                print(f"    C1 は「{jj}」・「多少の差」を通る → 成績では決められない。決まりは増やさない（取得単価は見ない、のまま）")
+
+    # ── 買い増した回のその後（全期間・資金投入がいちばん短い条件） ──
+    logs = globals().get("CG_LOGS") or {}
+    if logs:
+        etf = globals().get("ETF_IDLE_PX")
+        print("\n  買い増した回のその後（全期間・資金投入がいちばん短い条件。買った値段から12か月後の月末の株価まで。配当は含まない。参考）")
+        print(f"  {'形':<5}{'分け方':<18}{'回数':>6}{'測れた数':>8}{'取得単価との差':>12}{'12か月後（中央値）':>14}{'買値より上':>10}"
+              f"{'1306との差（中央値）':>16}{'1306より上':>10}")
+        _pxm = {}
+        for k_, n_, sh_ in CG_ROWS:
+            if n_ not in logs:
+                continue
+            lg, pn_ = logs[n_]
+            if id(pn_) not in _pxm:
+                _pxm[id(pn_)] = pn_.pivot_table(index="date", columns="code", values="price")
+            pxm = _pxm[id(pn_)]
+            rows = []
+            for e_ in lg:
+                r_, x_ = float("nan"), float("nan")
+                t0 = pd.Timestamp(e_["date"])
+                t12 = t0 + pd.offsets.MonthEnd(12)
+                if t12 in pxm.index and e_["code"] in pxm.columns and e_["px"] > 0:
+                    p12 = pxm.at[t12, e_["code"]]
+                    if p12 is not None and not pd.isna(p12):
+                        r_ = float(p12) / e_["px"] - 1
+                        if etf is not None and len(etf) > 0:
+                            _ix = etf.index
+                            _p0 = int(_ix.searchsorted(t0, side="right"))
+                            _p1 = int(_ix.searchsorted(t12, side="right")) - 1
+                            if 0 <= _p0 < len(_ix) and _p1 > _p0 and float(etf.iloc[_p0]) > 0:
+                                x_ = r_ - (float(etf.iloc[_p1]) / float(etf.iloc[_p0]) - 1)
+                rows.append((float(e_["gap"]), r_, x_))
+            for nm_, fn_ in (("取得単価より上", lambda g: g > 0), ("取得単価以下", lambda g: g <= 0),
+                             ("　うち1割を超えて上", lambda g: g > 0.10), ("　うち1割を超えて下", lambda g: g < -0.10)):
+                sel = [t_ for t_ in rows if fn_(t_[0])]
+                if not sel:
+                    print(f"  {k_:<5}{nm_:<18}{0:>6}")
+                    continue
+                rr = [t_[1] for t_ in sel if t_[1] == t_[1]]
+                xx = [t_[2] for t_ in sel if t_[2] == t_[2]]
+                print(f"  {k_:<5}{nm_:<18}{len(sel):>6}{len(rr):>8}{np.mean([t_[0] for t_ in sel]) * 100:>+11.1f}％"
+                      f"{(f'{np.median(rr) * 100:+.1f}％' if rr else '—'):>16}{(f'{np.mean([r > 0 for r in rr]) * 100:.0f}％' if rr else '—'):>12}"
+                      f"{(f'{np.median(xx) * 100:+.1f}pt' if xx else '—'):>18}{(f'{np.mean([x > 0 for x in xx]) * 100:.0f}％' if xx else '—'):>12}")
+        print("  （1306との差 … 同じ期間の 1306 の値動きを引いたもの。上げ相場の時期に買った回が有利に見えるのを除くため。30回未満の行は目安）")
+    print("  （約8年・1つの期間で、本番の決まりを作ってきた期間。上げ相場が長く、持ち株の多くが取得単価より上にいる期間。"
+          "12月の損出しで取得単価は下がる。結果は公開しない）")
     return res
 
 
@@ -19995,6 +20171,15 @@ def main() -> int:
         args.audit_fix, args.liq_metric, args.grid = True, True, True
         args.only = "au_p1,au_m,au_p2,au_e1,au_e2,au_a3,au_o1,au_o2,au_y2"
         log.info("PER・PBR の過去比で売る形の確かめ：予想配当は本番 v5.2 の選び方。比べるルール %s", args.only)
+    args.cost_gate = False
+    if (args.only or "").strip() == "cost_gate":
+        # 2026年12月7日：持ち株の買い増しを、自分の取得単価で絞る。計画は cost_gate_plan_2026-12-07
+        globals()["FORECAST_V52"] = True
+        globals()["TU_DIAG"] = True
+        args.cost_gate = True
+        args.audit_fix, args.liq_metric, args.grid = True, True, True
+        args.only = "au_c1,au_m,au_c2,au_c3"
+        log.info("買い増しを取得単価で絞る形の確かめ：予想配当は本番 v5.2 の選び方。比べるルール %s", args.only)
     args.near_test = False
     if (args.only or "").strip() == "near_test":
         args.near_test, args.liq_metric, args.grid = True, True, True
@@ -22157,6 +22342,11 @@ def main() -> int:
                                 "半分売り": d_.get("emg_half", 0),
                                 # 2026年12月6日：うねりの半分売り（半分売った回数・100株で見送り・買い戻し・最後に買い戻し待ちの数）
                                 # 2026年12月6日（val_exit）：過去比の割高で売った回数・同じ月に利回り7割未満にも当たった回数・売りの益の合計
+                                # 2026年12月7日（cost_gate）：買い増しを、月末の終値が平均取得単価より上か以下かで分けた回数・金額・差の合計と、絞りで止めた数
+                                "c買い増し_上": d_.get("tu_above", 0), "c買い増し_以下": d_.get("tu_below", 0),
+                                "c買い増し額_上": d_.get("tu_amt_above", 0.0), "c買い増し額_以下": d_.get("tu_amt_below", 0.0),
+                                "c差_上の合計": d_.get("tu_gap_above", 0.0), "c差_以下の合計": d_.get("tu_gap_below", 0.0),
+                                "c止めた": d_.get("tu_gate_skip", 0),
                                 "v割高売り": d_.get("rvx_sells", 0), "v利回りも当たり": d_.get("rvx_with_y", 0),
                                 "v売りの益の合計": d_.get("rvx_gain_sum", 0.0),
                                 "u半分売り": d_.get("sw_half_sells", 0), "u見送り_100株": d_.get("sw_half_skip", 0),
@@ -22177,6 +22367,8 @@ def main() -> int:
                                     stop_logs[n_] = (d_.get("stop_log", []), pnl)
                                 if d_.get("act_log"):
                                     act_logs[n_] = (d_.get("act_log", []), pnl)
+                                if d_.get("tu_log"):
+                                    CG_LOGS[n_] = (d_.get("tu_log", []), pnl)
                                 if VARIANTS[n_].get("harvest"):
                                     harvest_sum[n_] = (d_.get("harvests", 0),
                                                        d_.get("harvest_loss", 0.0), _yrs)
@@ -24100,6 +24292,12 @@ def main() -> int:
                 val_exit_report(gf, cond_cols, args)
             except Exception as e_:
                 log.exception("PER・PBR の過去比で売る形の確かめを出せませんでした: %s", e_)
+
+        if getattr(args, "cost_gate", False) and nm and nm[0] == "au_c1":
+            try:
+                cost_gate_report(gf, cond_cols, args)
+            except Exception as e_:
+                log.exception("買い増しを取得単価で絞る形の確かめを出せませんでした: %s", e_)
 
         if getattr(args, "uneri_half", False) and nm and nm[0] == "au_u2":
             try:
