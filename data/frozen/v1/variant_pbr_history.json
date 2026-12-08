@@ -237,6 +237,18 @@
       "dividend_total": 0,
       "tax_paid": 1534,
       "holdings_count": 13
+    },
+    {
+      "date": "2026-12-08",
+      "cash": 722.3174000011641,
+      "holdings_value": 4310400.0,
+      "etf_value": 5620531.2,
+      "total_value": 9931653.5174,
+      "unrealized_pl": -37150.0,
+      "realized_pl": 7550.209200000139,
+      "dividend_total": 0,
+      "tax_paid": 1534,
+      "holdings_count": 13
     }
   ],
   "dividends": []
