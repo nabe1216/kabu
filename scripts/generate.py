@@ -704,17 +704,26 @@ def check_dividend_history(div_history: list[float], code: str) -> tuple[bool | 
 # ============================================================================
 
 def extract_annual_metric(statements: list[dict[str, Any]], key: str) -> list[float]:
-    """財務一覧から年度単位の指定指標を時系列で抽出。"""
-    annual = []
+    """財務一覧から年度単位の指定指標を時系列で抽出。
+
+    同じ期の開示が2つ以上あるとき（訂正・IFRS への切り替え・有価証券報告書の時期の再開示など）は、
+    あとで開示した方だけを使う（同じ期を2回数えない）。2026年12月8日に直した：それまでは同じ期を2回数えていたので、
+    「過去5期」の安定の判定が3〜4期しか見ておらず、直近の期が2回あると営業利益の前期比が0％になって売る合図が立たなかった。
+    配当（extract_annual_dividends）は11月6日に同じ直しをしてある。過去の検証（yield_backtest.py）の売る合図は、
+    もとから「期末が違う直前の期」と比べている。
+    """
+    by_period: dict[date, tuple[tuple[date, str, str], float]] = {}
     for s in statements:
         if s.get('CurPerType') not in ('FY', '4Q'):
             continue
         v = safe_float(s.get(key))
         period = parse_date(s.get('CurPerEn'))
-        if v is not None and period is not None:
-            annual.append((period, v))
-    annual.sort(key=lambda x: x[0])
-    return [v for _, v in annual]
+        if v is None or period is None:
+            continue
+        k = _disc_key(s)
+        if period not in by_period or k >= by_period[period][0]:
+            by_period[period] = (k, v)
+    return [by_period[p][1] for p in sorted(by_period)]
 
 
 def check_stability(values: list[float]) -> bool | None:
