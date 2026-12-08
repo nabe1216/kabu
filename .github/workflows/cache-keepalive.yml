@@ -55,6 +55,18 @@ jobs:
           restore-keys: |
             h-track-cache-v1-
 
+      # 点検キットの一覧づくり（kit-dataset）の控えも読み込んで、7日で消えないようにする（月1回しか動かないため。2026年12月8日に追加）
+      - name: kit-dataset の控えも読み込む（あれば）
+        id: kitcache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            edinet_cache/lists_ds
+            edinet_cache/facts
+          key: kit-dataset-v1-
+          restore-keys: |
+            kit-dataset-v1-
+
       - name: 読み込めたか確かめる
         run: |
           if [ -f data/yield_backtest_cache.pkl ]; then

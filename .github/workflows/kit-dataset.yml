@@ -1,0 +1,118 @@
+name: kit-dataset
+
+# 点検キット用の「決算データの一覧」を、EDINET（金融庁）の有価証券報告書から作る（2026年12月8日に追加）。
+# - scripts/edinet_dataset.py fetch：対象の会社の有価証券報告書（過去10年ぶん）と最新の半期報告書から、判定に使う数字の行を抜いて控える
+# - scripts/edinet_dataset.py build：控えから data/kit_dataset.json を組み立てる（J-Quants の値は使わない。配れるのは EDINET の値だけ）
+# - 初回は書類が約1万件あり、1回（5時間あまり）では終わらない。もう一度動かすと続きから取る（取った書類は取り直さない）
+# - 2回目からは、新しく出た書類だけを取る
+# - API キーは GitHub の Secrets の EDINET_API_KEY（無料。EDINET で登録する）。ないときは何もせずに終わる
+# - 毎日の判定（generate.py）や検証運用には関係しない（このファイルは読まれない）
+on:
+  schedule:
+    - cron: "41 19 4 * *"      # 毎月5日 4:41（日本時間）
+  workflow_dispatch:
+    inputs:
+      codes:
+        description: "この銘柄だけ取る（カンマ区切り。空欄で全部）"
+        required: false
+        default: ""
+      max_docs:
+        description: "読む書類の上限（0で上限なし。試しに動かすとき用）"
+        required: false
+        default: "0"
+      max_minutes:
+        description: "この分数で打ち切って保存する（続きは次の実行で）"
+        required: false
+        default: "320"
+      report:
+        description: "載っていた要素名の数えを出す（true / false）"
+        required: false
+        default: "true"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: kit-dataset
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 控え（書類一覧・抜き出した行）を復元
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            edinet_cache/lists_ds
+            edinet_cache/facts
+          key: kit-dataset-v1-
+          restore-keys: |
+            kit-dataset-v1-
+
+      - name: 有価証券報告書から数字の行を取る
+        env:
+          EDINET_API_KEY: ${{ secrets.EDINET_API_KEY }}
+          PYTHONUNBUFFERED: "1"
+        run: |
+          set -o pipefail
+          python scripts/edinet_dataset.py --selftest
+          python scripts/edinet_dataset.py fetch --codes "${{ github.event.inputs.codes }}" --max-docs "${{ github.event.inputs.max_docs || '0' }}" --max-minutes "${{ github.event.inputs.max_minutes || '320' }}" 2>&1 | tee fetch.log
+
+      - name: 控えを保存
+        if: ${{ always() && hashFiles('edinet_cache/lists_ds/*.json') != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            edinet_cache/lists_ds
+            edinet_cache/facts
+          key: kit-dataset-v1-${{ github.run_id }}
+
+      - name: 一覧を組み立てる
+        run: |
+          set -o pipefail
+          REPORT=""
+          if [ "${{ github.event.inputs.report || 'true' }}" = "true" ]; then REPORT="--report"; fi
+          python scripts/edinet_dataset.py build $REPORT 2>&1 | tee build.log
+          {
+            echo "## 点検キットの決算データの一覧（EDINET）"
+            echo '```'
+            tail -c 6000 fetch.log
+            echo
+            tail -c 12000 build.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 抜き出した行の控えを、あとで確かめられるように残す（30日）
+        if: ${{ always() && hashFiles('edinet_cache/facts/*.json.gz') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: kit-facts
+          path: edinet_cache/facts
+          retention-days: 30
+          compression-level: 0
+
+      - name: 結果を保存する
+        run: |
+          if [ ! -f data/kit_dataset.json ]; then echo "結果のファイルがありません（API キーが未登録か、まだ1件も取れていない）。"; exit 0; fi
+          git add data/kit_dataset.json
+          if git diff --cached --quiet; then echo "変更なし。"; exit 0; fi
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "点検キットの決算データの一覧（EDINET）"
+          for i in 1 2 3; do
+            git pull --rebase --autostash origin main && git push && exit 0
+            echo "送信に失敗しました（${i}回目）。少し待って送り直します。"
+            sleep $((i * 5))
+          done
+          echo "3回送り直しても保存できませんでした。"
+          exit 1
