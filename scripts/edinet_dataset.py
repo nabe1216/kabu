@@ -61,7 +61,7 @@ KEEP = re.compile(
     r'ProfitLoss|ProfitLossAttributableToOwnersOfParent|NetAssets|Assets|EquityAttributableToOwnersOfParent|TreasuryStock)'
     r'(IFRS|USGAAP)?$)')
 MAX_VALUE_LEN = 80
-DUMP_CODES = ['1605', '2282', '6501', '1952', '8750', '8253']   # build --report で中身を書き出す会社（組み立ての決まりを直すとき用）
+DUMP_CODES: list[str] = []   # build --report で中身を書き出す会社（組み立ての決まりを直すとき用）
 MAX_FACTS_PER_DOC = 2500
 
 
@@ -318,6 +318,7 @@ class Doc:
 REV = ['NetSalesSummaryOfBusinessResults', 'RevenueIFRSSummaryOfBusinessResults', 'RevenuesUSGAAPSummaryOfBusinessResults',
        'OperatingRevenue1SummaryOfBusinessResults', 'OperatingRevenue2SummaryOfBusinessResults', 'OrdinaryIncomeSummaryOfBusinessResults',
        'NetSalesIFRSSummaryOfBusinessResults', 'RevenueSummaryOfBusinessResults', 'GrossOperatingRevenueSummaryOfBusinessResults']
+REV_RX = re.compile(r'^(NetSales|Revenue|OperatingRevenue|GrossOperatingRevenue|OrdinaryRevenue)\w*SummaryOfBusinessResults$')
 NI = ['ProfitLossAttributableToOwnersOfParentSummaryOfBusinessResults', 'ProfitLossAttributableToOwnersOfParentIFRSSummaryOfBusinessResults',
       'NetIncomeLossAttributableToOwnersOfParentUSGAAPSummaryOfBusinessResults', 'NetIncomeLossSummaryOfBusinessResults']
 EPS = ['BasicEarningsLossPerShareSummaryOfBusinessResults', 'BasicEarningsLossPerShareIFRSSummaryOfBusinessResults',
@@ -354,7 +355,9 @@ def assemble(code: str, js: dict, today: date) -> tuple[dict | None, dict]:
     """1社ぶんの控えから、一覧の1社ぶんを作る。返り値 (会社のデータ, 作るときに気づいたことの数え)。"""
     stat = Counter()
     docs = [Doc(v['meta'], v['facts']) for v in js.get('docs', {}).values()]
-    annual = sorted([d for d in docs if d.meta.get('docTypeCode') == DOC_ANNUAL and d.end and d.rows], key=lambda d: d.end)
+    # 有価証券報告書は内国会社の様式（formCode 03…）だけ。同じ証券コードで、別の様式（09A000 など）の報告書が出ていることがある
+    annual = sorted([d for d in docs if d.meta.get('docTypeCode') == DOC_ANNUAL and d.end and d.rows
+                     and str(d.meta.get('formCode') or '03').startswith('03')], key=lambda d: d.end)
     semi = sorted([d for d in docs if d.meta.get('docTypeCode') == DOC_SEMI and d.end and d.rows], key=lambda d: d.end)
     if not annual:
         return None, Counter({'有価証券報告書の数字がない': 1})
@@ -389,7 +392,19 @@ def assemble(code: str, js: dict, today: date) -> tuple[dict | None, dict]:
     dps_int = series(own_or_old(DPS_INT, 'Duration', 'non'))
     shares = series(own_or_old(SHARES, 'Instant', 'non'))
     net_assets = series(own_or_old(NAS, 'Instant', 'con'))
-    revenue = series(from_own(REV))
+    def rev_of(p):
+        if p not in own:
+            return None
+        v = own[p].get(REV)
+        if v is None:                                      # 会社独自の名前（完成工事高など）：連結の欄の「売上・収益」の形の名前
+            d = own[p]
+            ctxs = ['CurrentYearDuration'] if d.consolidated else ['CurrentYearDuration', 'CurrentYearDuration' + NONCON]
+            for ctx in ctxs:
+                v = next((num(val) for (nm, cx), val in d.map.items() if cx == ctx and REV_RX.search(nm) and num(val) is not None), None)
+                if v is not None:
+                    break
+        return v
+    revenue = series(rev_of)
     ni = series(from_own(NI))
     op = series(from_own(OPI))
     for i, p in enumerate(periods):                       # 営業利益：その期の報告書になければ、次の期の報告書の「前期」の欄
@@ -767,6 +782,16 @@ def selftest() -> int:
     oi2, _ = assemble('1004', {'code': '1004', 'version': EXTRACT_VERSION, 'docs': {'I': ifrs, 'H': semi2}}, date(2026, 12, 10))
     check('DEI がなければ期間の始まりから6か月で中間期の末日を出し、135日を過ぎたら直近とみなさない', (oi2['equity_asof'], oi2['equity_latest']),
           ('2026-06-30（中間決算）', False))
+    cons = doc_from([(f'{S}DividendPaidPerShare{C}', 'CurrentYearDuration_NonConsolidatedMember', 110),
+                     ('jpdei_cor:WhetherConsolidatedFinancialStatementsArePreparedDEI', 'FilingDateInstant', 'true'),
+                     ('jpcrp030000-asr_E00227-000:NetSalesOfCompletedConstructionContractsSummaryOfBusinessResults', 'CurrentYearDuration', 154884),
+                     ('jpcrp030000-asr_E00227-000:NetSalesOfCompletedConstructionContractsSummaryOfBusinessResults', 'CurrentYearDuration_NonConsolidatedMember', 100000)],
+                    {'docTypeCode': DOC_ANNUAL, 'formCode': '030000', 'periodEnd': '2026-03-31', 'filerName': 'うみかぜ空調株式会社', 'submitted': '2026-06-25'})
+    other = doc_from([(f'{S}DividendPaidPerShare{C}', 'CurrentYearDuration_NonConsolidatedMember', 1)],
+                     {'docTypeCode': DOC_ANNUAL, 'formCode': '09A000', 'periodEnd': '2026-05-31', 'filerName': 'べつの信託', 'submitted': '2026-08-28'})
+    oc, _ = assemble('1005', {'code': '1005', 'version': EXTRACT_VERSION, 'docs': {'K': cons, 'O': other}}, date(2026, 12, 10))
+    check('会社独自の売上の名前（完成工事高）を連結の欄で拾い、内国会社の様式でない有報は使わない', (oc['revenue'], oc['periods'][-1], oc['dps_raw'][-1]),
+          ([154884.0], '2026-03-31', 110.0))
     dy, _ = filing('2026-03-31', 62, 30, 2000000, 170, 1700, tot=[58800000 * 10**6, 62720000 * 10**6], treas=40000)
     oy, sy = assemble('1003', {'code': '1003', 'version': EXTRACT_VERSION, 'docs': {'Y': dy}}, date(2026, 7, 1))
     check('配当金の総額：1株配当と桁が合わない（100万倍）ときは空欄にする', (oy['div_total'][-1], sy['配当金の総額：1株配当と桁が合わず空欄にした期']), (None, 1))
