@@ -265,19 +265,43 @@ class Doc:
 
     def __init__(self, meta: dict, facts: list[list]):
         self.meta = meta
-        self.end = meta.get('periodEnd') or ''
         self.map: dict[tuple[str, str], str] = {}
         self.rows = facts
         for el, ctx, val, *_ in facts:
             self.map.setdefault((el.split(':', 1)[-1], ctx), val)
+        # 連結の決算を作っている会社か（DEI の「連結決算の有無」。なければ、主要な経営指標に連結の欄があるか）
+        dei = next((v for (nm, _), v in self.map.items() if nm == 'WhetherConsolidatedFinancialStatementsArePreparedDEI'), None)
+        if dei is not None:
+            self.consolidated = str(dei).strip().lower() == 'true'
+        else:
+            self.consolidated = any(nm.endswith('SummaryOfBusinessResults') and ctx in ('CurrentYearDuration', 'CurrentYearInstant')
+                                    for nm, ctx in self.map)
+        # 書類の期末。半期報告書の一覧の periodEnd は事業年度の末日なので、DEI の「当会計期間終了日」（中間期の末日）を使う
+        self.end = meta.get('periodEnd') or ''
+        if meta.get('docTypeCode') in (DOC_SEMI, '170'):
+            pe = next((str(v) for (nm, _), v in self.map.items() if nm == 'CurrentPeriodEndDateDEI'), '')
+            if re.fullmatch(r'\d{4}-\d{2}-\d{2}', pe):
+                self.end = pe
+            elif re.fullmatch(r'\d{4}-\d{2}-\d{2}', str(meta.get('periodStart') or '')):
+                ps = meta['periodStart']
+                y, m = int(ps[:4]), int(ps[5:7]) + 6
+                y, m = (y + 1, m - 12) if m > 12 else (y, m)
+                self.end = (date(y, m, 1) - timedelta(days=1)).isoformat()
 
     def get(self, names, year='CurrentYear', kind='Duration', prefer='con'):
-        """names の順に探す。連結（メンバーなし）と個別（_NonConsolidatedMember）のどちらを先に見るかは prefer。"""
-        ctxs = [f'{year}{kind}', f'{year}{kind}{NONCON}']
+        """コンテキスト（連結＝メンバーなし／個別＝_NonConsolidatedMember）ごとに、names の順に探す。
+        prefer='con'：連結の会社は連結の値だけ（個別の値で代わりにしない。IFRS の会社で、個別の日本基準の値を拾ってしまうのを防ぐ）。
+        prefer='non'：個別を先に見る（1株配当・発行済株式数は、提出会社の欄に載る）。"""
+        con, non = f'{year}{kind}', f'{year}{kind}{NONCON}'
         if prefer == 'non':
-            ctxs.reverse()
-        for nm in ([names] if isinstance(names, str) else names):
-            for ctx in ctxs:
+            ctxs = [non, con]
+        elif self.consolidated:
+            ctxs = [con]
+        else:
+            ctxs = [con, non]
+        names = [names] if isinstance(names, str) else names
+        for ctx in ctxs:
+            for nm in names:
                 v = num(self.map.get((nm, ctx)))
                 if v is not None:
                     return v
@@ -686,6 +710,27 @@ def selftest() -> int:
     dx, _ = filing('2026-03-31', 62, 30, 2000000, 170, 1700, tot=[58800000, 62720000], tot_plain=1000)
     ox, sx = assemble('1002', {'code': '1002', 'version': EXTRACT_VERSION, 'docs': {'X': dx}}, date(2026, 7, 1))
     check('配当金の総額：どれが「計」か分からない表は空欄にする', (ox['div_total'][-1], sx['配当金の総額：行の形が読めない期']), (None, 1))
+    # IFRS の会社：連結の値（IFRS）を使い、個別の日本基準の値（1株利益 90・売上 800・営業利益 5）で代わりにしない
+    def doc_from(rows, meta):
+        return {'meta': meta, 'facts': extract_facts(_fake_zip(rows))[0]}
+    ifrs = doc_from([(f'{S}DividendPaidPerShare{C}', 'CurrentYearDuration_NonConsolidatedMember', 100),
+                     (f'{S}TotalNumberOfIssuedShares{C}', 'CurrentYearInstant_NonConsolidatedMember', 1000000),
+                     ('jpdei_cor:WhetherConsolidatedFinancialStatementsArePreparedDEI', 'FilingDateInstant', 'true'),
+                     (f'{S}BasicEarningsLossPerShareIFRS{C}', 'CurrentYearDuration', 250), (f'{S}BasicEarningsLossPerShare{C}', 'CurrentYearDuration_NonConsolidatedMember', 90),
+                     (f'{S}RevenueIFRS{C}', 'CurrentYearDuration', 5000), (f'{S}NetSales{C}', 'CurrentYearDuration_NonConsolidatedMember', 800),
+                     ('jppfs_cor:OperatingIncome', 'CurrentYearDuration_NonConsolidatedMember', 5)],
+                    {'docTypeCode': DOC_ANNUAL, 'periodEnd': '2026-03-31', 'filerName': 'いろは電機株式会社', 'edinetCode': 'E00001', 'submitted': '2026-06-20'})
+    semi = doc_from([('jpdei_cor:CurrentPeriodEndDateDEI', 'FilingDateInstant', '2026-09-30'), (f'{S}EquityToAssetRatio{C}', 'InterimInstant', '0.55')],
+                    {'docTypeCode': DOC_SEMI, 'periodStart': '2026-04-01', 'periodEnd': '2027-03-31', 'submitted': '2026-11-12'})
+    oi, _ = assemble('1004', {'code': '1004', 'version': EXTRACT_VERSION, 'docs': {'I': ifrs, 'H': semi}}, date(2026, 12, 10))
+    check('IFRS の会社：連結の1株利益・売上を使い、連結にない営業利益は空にする', (oi['eps'], oi['revenue'], oi['op']), (250.0, [5000.0], []))
+    check('半期報告書の自己資本比率の日付は中間期の末日（一覧の periodEnd の事業年度末ではない）',
+          (oi['equity_ratio'], oi['equity_asof'], oi['equity_latest']), (55.0, '2026-09-30（中間決算）', True))
+    semi2 = doc_from([(f'{S}EquityToAssetRatio{C}', 'InterimInstant', '0.55')],
+                     {'docTypeCode': DOC_SEMI, 'periodStart': '2026-01-01', 'periodEnd': '2026-12-31', 'submitted': '2026-08-12'})
+    oi2, _ = assemble('1004', {'code': '1004', 'version': EXTRACT_VERSION, 'docs': {'I': ifrs, 'H': semi2}}, date(2026, 12, 10))
+    check('DEI がなければ期間の始まりから6か月で中間期の末日を出し、135日を過ぎたら直近とみなさない', (oi2['equity_asof'], oi2['equity_latest']),
+          ('2026-06-30（中間決算）', False))
     dy, _ = filing('2026-03-31', 62, 30, 2000000, 170, 1700, tot=[58800000 * 10**6, 62720000 * 10**6], treas=40000)
     oy, sy = assemble('1003', {'code': '1003', 'version': EXTRACT_VERSION, 'docs': {'Y': dy}}, date(2026, 7, 1))
     check('配当金の総額：1株配当と桁が合わない（100万倍）ときは空欄にする', (oy['div_total'][-1], sy['配当金の総額：1株配当と桁が合わず空欄にした期']), (None, 1))
