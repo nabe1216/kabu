@@ -510,7 +510,12 @@ def assemble(code: str, js: dict, today: date) -> tuple[dict | None, dict]:
     eq_latest, eq_asof = (eqr[-1] if eqr else None), (latest.end + '（本決算）')
     if semi and semi[-1].end > latest.end:
         s = semi[-1]
-        v = next((num(val) for el, ctx, val, *_ in s.rows if el.split(':', 1)[-1] in EQR and NONCON not in ctx and 'Prior' not in ctx and num(val) is not None), None)
+        # 中間期の連結の欄だけ（セグメントなどの印のついた欄・前の期の欄は使わない）
+        v = next((num(val) for el, ctx, val, *_ in s.rows if el.split(':', 1)[-1] in EQR and ctx in ('InterimInstant', 'CurrentYearInstant')
+                  and num(val) is not None), None)
+        if v is None and not s.consolidated:
+            v = next((num(val) for el, ctx, val, *_ in s.rows if el.split(':', 1)[-1] in EQR
+                      and ctx in ('InterimInstant' + NONCON, 'CurrentYearInstant' + NONCON) and num(val) is not None), None)
         if v is not None:
             eq_latest, eq_asof = v, s.end + '（中間決算）'
         ss = [v for _, ctx, v in s.find(r'IssuedShares', '') if 'Prior' not in ctx and v and v > 0]
@@ -521,6 +526,11 @@ def assemble(code: str, js: dict, today: date) -> tuple[dict | None, dict]:
         eq_is_latest = (today - asof).days <= 135        # 次の四半期の決算短信が、まだ出ていない時期か
     except ValueError:
         eq_is_latest = False
+
+    eq_pct = (round(eq_latest * 100.0, 4) if eq_latest is not None and abs(eq_latest) <= 1.5 else eq_latest)
+    if eq_pct is not None and not (0.0 < eq_pct <= 100.0):     # ％にして0〜100に入らない値は、欄の取り違えとみて空欄にする
+        stat['自己資本比率：0〜100％に入らず空欄にした会社'] += 1
+        eq_pct = None
 
     def last5(v):
         w = [x for x in v if x is not None]
@@ -535,7 +545,7 @@ def assemble(code: str, js: dict, today: date) -> tuple[dict | None, dict]:
         'split_hint': k_hint, 'shares_latest': shares_latest,
         'revenue': last5(revenue), 'op': last5(op), 'ni': last5(ni),
         'eps': eps[-1] if eps else None, 'bps': bps[-1] if bps else None,
-        'equity_ratio': (round(eq_latest * 100.0, 4) if eq_latest is not None and abs(eq_latest) <= 1.5 else eq_latest),
+        'equity_ratio': eq_pct,
         'equity_asof': eq_asof, 'equity_latest': eq_is_latest, 'fin_unit': 'yen',
         'filings': len(annual), 'latest_filed': latest.meta.get('submitted'),
     }
