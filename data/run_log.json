@@ -245,5 +245,18 @@
    "price_date": "2026-12-08",
    "decided_from": "2026-12-07"
   }
+ },
+ {
+  "run_id": "48344640964",
+  "event": "workflow_dispatch",
+  "started_at": "2026-12-10T01:06:06+09:00",
+  "basis": "確報予定時刻後",
+  "generated_at": "2026-12-10T02:12:58.708311+09:00",
+  "price_date": "2026-12-09",
+  "judged_saved_at": "2026-12-10T02:13:01+09:00",
+  "processed": {
+   "price_date": "2026-12-09",
+   "decided_from": "2026-12-08"
+  }
  }
 ]
