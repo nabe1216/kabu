@@ -61,6 +61,7 @@ KEEP = re.compile(
     r'ProfitLoss|ProfitLossAttributableToOwnersOfParent|NetAssets|Assets|EquityAttributableToOwnersOfParent|TreasuryStock)'
     r'(IFRS|USGAAP)?$)')
 MAX_VALUE_LEN = 80
+DUMP_CODES = ['1605', '2282', '6501', '1952', '8750', '8253']   # build --report で中身を書き出す会社（組み立ての決まりを直すとき用）
 MAX_FACTS_PER_DOC = 2500
 
 
@@ -628,6 +629,22 @@ def cmd_build(a) -> int:
         print('\n直近の期の営業利益が拾えなかった会社の、利益の要素名（連結の欄）')
         for loc, c in miss_op.most_common(15):
             print(f'  {c:6d}  {loc}')
+        for code in DUMP_CODES:                            # 組み立ての決まりを直すための、数社の中身の書き出し
+            f = FACTS / f'{code}.json.gz'
+            if not f.exists():
+                continue
+            js = json.loads(gzip.decompress(f.read_bytes()).decode('utf-8'))
+            docs = sorted(js['docs'].values(), key=lambda v: (v['meta'].get('submitted') or ''))
+            print(f'\n--- {code} の書類：' + '、'.join(f"{v['meta'].get('docTypeCode')}/{v['meta'].get('formCode')}/{v['meta'].get('periodStart')}〜{v['meta'].get('periodEnd')}/{v['meta'].get('submitted')}" for v in docs[-4:]))
+            last = [v for v in docs if v['meta'].get('docTypeCode') == DOC_ANNUAL][-1:]
+            for v in last:
+                seen = set()
+                for el, ctx, val, *_ in v['facts']:
+                    loc = el.split(':', 1)[-1]
+                    if re.search(r'PerShare|Operating|BusinessProfit|CoreProfit|Revenue|Sales|OrdinaryIncome|Consolidated.*DEI|PeriodEndDateDEI', loc) \
+                            and ctx.startswith(('CurrentYear', 'FilingDate')) and 'Member' not in ctx.replace('_NonConsolidatedMember', '') and (el, ctx) not in seen:
+                        seen.add((el, ctx))
+                        print(f'    {el} [{ctx}] {str(val)[:20]}')
         print('\n配当金の総額の行のコンテキスト（数字は # にした。多い順）')
         for (loc, ctx), c in shapes.most_common(12):
             print(f'  {c:6d}  {loc}  [{ctx}]')
