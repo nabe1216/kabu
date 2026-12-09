@@ -32,6 +32,7 @@ import os
 import re
 import sys
 import time
+import unicodedata
 import zipfile
 from collections import Counter
 from datetime import date, datetime, timedelta
@@ -251,6 +252,14 @@ def num(v):
         return None
 
 
+def norm_name(s) -> str:
+    """会社名を比べやすくする（全角・半角、空白、「株式会社」「(株)」「自己保有株式」、かっこを取る）。"""
+    s = unicodedata.normalize('NFKC', str(s or ''))
+    s = re.sub(r'\s', '', s)
+    s = re.sub(r'株式会社|\(株\)|自己保有株式|[()\[\]【】「」]', '', s)
+    return s.lower()
+
+
 class Doc:
     """1つの書類から抜き出した行を、（要素名の「:」のあと, コンテキスト）で引けるようにしたもの。"""
 
@@ -367,25 +376,60 @@ def assemble(code: str, js: dict, today: date) -> tuple[dict | None, dict]:
     bps = series(from_own(BPS, 'Instant'))
     eqr = series(from_own(EQR, 'Instant'))
 
-    # 配当金の総額（【配当政策】の表。中間と期末の行を足す）と、期末の自己株式数。要素名は会社で少しちがうので、名前の形で拾う
+    # 配当金の総額：【配当政策】の「基準日が当事業年度に属する剰余金の配当」の表。決議ごとの行（中間・期末など）を足す。
+    # 実際の書類では、コンテキストは「FilingDateInstant_Row1Member」のように提出日の時点になっている
+    # （2026年12月10日、全社の控えの要素名の数えで確かめた。それまでは「CurrentYear…」で探していて、1件も拾えていなかった）
     def div_total(p):
         if p not in own:
             return None
-        rows = own[p].find(r'TotalAmountOfDividends', 'CurrentYear')
-        vals = [v for _, _, v in rows if v and v > 0]
-        if not vals:
+        rows = {}
+        for _, ctx, v in own[p].find(r'TotalAmountOfDividends', ''):
+            if ctx.startswith(('FilingDate', 'CurrentYear')) and v is not None and v > 0:
+                rows.setdefault(ctx, v)
+        if any('NonConsolidated' not in c for c in rows):  # 同じ表が個別の印つきでも載っていたら、印なしだけ使う
+            rows = {c: v for c, v in rows.items() if 'NonConsolidated' not in c}
+        if not rows:
             stat['配当金の総額が見つからない期'] += 1
             return None
-        return sum(vals)
+        plain = [v for c, v in rows.items() if '_' not in c]   # 行の印（Row1Member など）のない値
+        member = [v for c, v in rows.items() if '_' in c]
+        if plain and member:
+            s = sum(member)
+            if any(abs(x - s) <= max(1.0, s * 0.005) for x in plain):  # 印のない値が「計」の行
+                stat['配当金の総額：計の行があった期'] += 1
+                return s
+            stat['配当金の総額：行の形が読めない期'] += 1      # どれが「計」か分からないときは、空欄にする（まちがった値より安全）
+            return None
+        return sum(member or plain)
 
+    # 期末の自己株式数：【自己株式等】の表のうち、持ち主が自社の行。相互保有株式（ほかの会社が持つ分）は配当を受け取るので入れない
     def treasury(p):
         if p not in own:
             return None
-        rows = own[p].find(r'(NumberOfSharesHeldInOwnName|TreasurySharesNumberOfShares|NumberOfTreasuryS)', 'CurrentYear')
+        d = own[p]
+        me = norm_name(d.meta.get('filerName'))
+        names = {ctx: norm_name(val) for el, ctx, val, *_ in d.rows
+                 if el.split(':', 1)[-1] == 'NameOfShareholderTreasurySharesEtc' and ctx.startswith('CurrentYearInstant')}
+        mine = [c for c, nm in names.items() if len(me) >= 2 and nm == me]
+        if not mine and len(me) >= 4:
+            mine = [c for c, nm in names.items() if nm and (me in nm or (len(nm) >= 4 and nm in me))]
+        if mine:
+            vals = []
+            for c in mine:
+                v = num(d.map.get(('TotalNumberOfSharesHeldTreasurySharesEtc', c)))
+                if v is None:
+                    v = num(d.map.get(('NumberOfSharesHeldInOwnNameTreasurySharesEtc', c)))
+                if v is not None:
+                    vals.append(v)
+            if vals:
+                stat['自己株式数：自社の行を使った期'] += 1
+                return sum(vals)
+        rows = d.find(r'(NumberOfSharesHeldInOwnName|TreasurySharesNumberOfShares|NumberOfTreasuryS)', 'CurrentYear')
         rows = [r for r in rows if 'Instant' in r[1]] or rows
         if not rows:
             stat['自己株式数が見つからない期'] += 1
             return None
+        stat['自己株式数：自社の行が分からず、いちばん大きい値を使った期'] += 1
         return max(v for _, _, v in rows)
 
     tot, tre = series(div_total), series(treasury)
@@ -461,6 +505,9 @@ def cmd_build(a) -> int:
         except Exception:
             pass
     companies, stats, names = {}, Counter(), Counter()
+    shapes, miss_div, miss_tre, miss_div_y, miss_tre_y = Counter(), Counter(), Counter(), Counter(), Counter()
+    ratios, odd = [], []
+    shape = lambda ctx: re.sub(r'\d+', '#', ctx)
     for f in files:
         js = json.loads(gzip.decompress(f.read_bytes()).decode('utf-8'))
         code = js['code']
@@ -478,6 +525,31 @@ def cmd_build(a) -> int:
                     loc = el.split(':', 1)[-1]
                     if re.search(r'TotalAmountOfDividends|OwnName|TreasuryS|IssuedShares|OperatingIncome|OperatingProfit', loc):
                         names[(loc, re.sub(r'_.*', '_…', ctx) if '_' in ctx else ctx)] += 1
+                    if 'TotalAmountOfDividends' in loc:
+                        shapes[(loc, shape(ctx))] += 1
+            # 拾えなかった期に、どんな要素名が載っていたか。と、配当金の総額と「1株配当 ×（発行済株式数 − 自己株式数）」の突き合わせ
+            ann = {v['meta'].get('periodEnd'): v['facts'] for v in js['docs'].values() if v['meta'].get('docTypeCode') == DOC_ANNUAL and v.get('facts')}
+            for i, per in enumerate(out['periods']):
+                if per not in ann:
+                    continue
+                if out['div_total'][i] is None:
+                    miss_div_y[per[:4]] += 1
+                    for el, ctx, *_ in ann[per]:
+                        loc = el.split(':', 1)[-1]
+                        if 'Dividend' in loc and not loc.endswith('SummaryOfBusinessResults'):
+                            miss_div[(loc, shape(ctx))] += 1
+                if out['treasury_fye'][i] is None:
+                    miss_tre_y[per[:4]] += 1
+                    for el, ctx, *_ in ann[per]:
+                        loc = el.split(':', 1)[-1]
+                        if re.search(r'Treasury|OwnName', loc):
+                            miss_tre[(loc, shape(ctx))] += 1
+                dv, sh, tr, tot = out['dps_raw'][i], out['shares_fye'][i], out['treasury_fye'][i], out['div_total'][i]
+                if None not in (dv, sh, tot) and dv > 0 and sh > 0 and dv * (sh - (tr or 0)) > 0:
+                    r = tot / (dv * (sh - (tr or 0)))
+                    ratios.append(r)
+                    if abs(r - 1.0) > 0.10:
+                        odd.append((abs(math.log(r)), code, per, round(r, 3)))
     out = {'_meta': {'built': today.isoformat(), 'source': SOURCE_NOTE, 'extract_version': EXTRACT_VERSION, 'companies': len(companies)},
            'companies': companies}
     OUT.write_text(json.dumps(out, ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
@@ -496,6 +568,22 @@ def cmd_build(a) -> int:
     if stats:
         print('気づいたこと：' + '、'.join(f'{k} {v}' for k, v in stats.most_common()))
     if a.report:
+        if ratios:
+            rs, m = sorted(ratios), len(ratios)
+            far = Counter(snap_whole(r) or 'そのほか' for r in rs if abs(r - 1.0) > 0.10)
+            print(f'\n突き合わせ：配当金の総額 ÷（1株配当 ×（発行済株式数 − 自己株式数））　{m}期、まん中 {rs[m // 2]:.3f}、'
+                  f'±3％以内 {sum(1 for r in rs if abs(r - 1) <= 0.03) * 100 // m}％、±10％以内 {sum(1 for r in rs if abs(r - 1) <= 0.10) * 100 // m}％')
+            print('  10％より外れた期の比：' + '、'.join(f'{k} が {v}期' for k, v in far.most_common(8)))
+            print('  外れの大きい例：' + '、'.join(f'{c} {p} {r}' for _, c, p, r in sorted(odd, reverse=True)[:12]))
+        print('\n配当金の総額の行のコンテキスト（数字は # にした。多い順）')
+        for (loc, ctx), c in shapes.most_common(12):
+            print(f'  {c:6d}  {loc}  [{ctx}]')
+        print('\n配当金の総額が拾えなかった期：年ごと ' + '、'.join(f'{y} {v}' for y, v in sorted(miss_div_y.items())))
+        for (loc, ctx), c in miss_div.most_common(12):
+            print(f'  {c:6d}  {loc}  [{ctx}]')
+        print('\n自己株式数が拾えなかった期：年ごと ' + '、'.join(f'{y} {v}' for y, v in sorted(miss_tre_y.items())))
+        for (loc, ctx), c in miss_tre.most_common(12):
+            print(f'  {c:6d}  {loc}  [{ctx}]')
         print('\n載っていた要素名（配当金の総額・自己株式・株数・営業利益のまわり。多い順）')
         for (loc, ctx), c in names.most_common(60):
             print(f'  {c:6d}  {loc}  [{ctx}]')
@@ -531,7 +619,8 @@ def selftest() -> int:
 
     S, C = 'jpcrp_cor:', 'SummaryOfBusinessResults'
 
-    def filing(end, dps, dps_int, shares, eps, bps, prior_eps=None, prior_bps=None, tot=None, treas=None, op=None, prior=None, filed_shares=None):
+    def filing(end, dps, dps_int, shares, eps, bps, prior_eps=None, prior_bps=None, tot=None, treas=None, op=None, prior=None, filed_shares=None,
+               tot_plain=None, named=False, cross=None):
         rows = [(f'{S}DividendPaidPerShare{C}', 'CurrentYearDuration_NonConsolidatedMember', dps),
                 (f'{S}InterimDividendPaidPerShare{C}', 'CurrentYearDuration_NonConsolidatedMember', dps_int),
                 (f'{S}TotalNumberOfIssuedShares{C}', 'CurrentYearInstant_NonConsolidatedMember', shares),
@@ -542,10 +631,19 @@ def selftest() -> int:
                 (f'{S}BusinessPolicyTextBlock', 'FilingDateInstant', 'あ' * 500)]
         if prior_eps is not None:
             rows += [(f'{S}BasicEarningsLossPerShare{C}', 'Prior1YearDuration', prior_eps), (f'{S}NetAssetsPerShare{C}', 'Prior1YearInstant', prior_bps)]
-        if tot:
-            rows += [(f'{S}TotalAmountOfDividendsDividendsOfSurplus', f'CurrentYearDuration_Row{i + 1}Member', t) for i, t in enumerate(tot)]
+        if tot:                                            # 実際の書類と同じく、提出日の時点の表（行ごとに Row1Member…）
+            rows += [(f'{S}TotalAmountOfDividendsDividendsOfSurplus', f'FilingDateInstant_Row{i + 1}Member', t) for i, t in enumerate(tot)]
+            rows += [(f'{S}ResolutionDateDividendsOfSurplus', f'FilingDateInstant_Row{i + 1}Member', f'{end[:4]}-0{5 + i}-15') for i in range(len(tot))]
+        if tot_plain is not None:
+            rows.append((f'{S}TotalAmountOfDividendsDividendsOfSurplus', 'FilingDateInstant', tot_plain))
         if treas is not None:
             rows.append((f'{S}NumberOfSharesHeldInOwnNameTreasurySharesEtc', 'CurrentYearInstant_Row1Member', treas))
+            if named:
+                rows += [(f'{S}NameOfShareholderTreasurySharesEtc', 'CurrentYearInstant_Row1Member', '（自己保有株式）あおば工業株式会社'),
+                         (f'{S}TotalNumberOfSharesHeldTreasurySharesEtc', 'CurrentYearInstant_Row1Member', treas)]
+        if cross is not None:                              # 相互保有株式の行（ほかの会社が持つ分。自己株式には入れない）
+            rows += [(f'{S}NumberOfSharesHeldInOwnNameTreasurySharesEtc', 'CurrentYearInstant_Row2Member', cross),
+                     (f'{S}NameOfShareholderTreasurySharesEtc', 'CurrentYearInstant_Row2Member', 'みどり商事株式会社')]
         if op is not None:
             rows += [('jppfs_cor:OperatingIncome', 'CurrentYearDuration', op[0]), ('jppfs_cor:OperatingIncome', 'Prior1YearDuration', op[1])]
         if filed_shares:
@@ -554,25 +652,30 @@ def selftest() -> int:
             rows += [(f'{S}DividendPaidPerShare{C}', f'{YEARS[n]}Duration_NonConsolidatedMember', d),
                      (f'{S}TotalNumberOfIssuedShares{C}', f'{YEARS[n]}Instant_NonConsolidatedMember', s)]
         facts, used = extract_facts(_fake_zip(rows))
-        return {'meta': {'docTypeCode': DOC_ANNUAL, 'periodEnd': end, 'filerName': 'あおば工業', 'edinetCode': 'E00000', 'submitted': end[:4] + '-06-25'}, 'facts': facts}, used
+        return {'meta': {'docTypeCode': DOC_ANNUAL, 'periodEnd': end, 'filerName': 'あおば工業株式会社', 'edinetCode': 'E00000', 'submitted': end[:4] + '-06-25'}, 'facts': facts}, used
 
     d24, used = filing('2024-03-31', 100, 50, 1000000, 300, 3000, tot=[50000000, 49000000], treas=20000, op=(150, 140),
-                       prior=[(90, 1000000), (80, 1000000)])
+                       prior=[(90, 1000000), (80, 1000000)], named=True, cross=50000)
     check('本文の CSV（jpcrp…）を選ぶ', used.startswith('XBRL_TO_CSV/jpcrp030000'), True)
     check('文章の行は捨てる', any('TextBlock' in f[0] for f in d24['facts']), False)
     check('数字の行は残る', sum(1 for f in d24['facts'] if f[0].endswith(':' + DPS)), 3)
     # 2025年3月期：期の途中で 1→2 の分割。前の期の1株利益 300 → 150 に直してある
     d25, _ = filing('2025-03-31', 80, 50, 2000000, 160, 1600, prior_eps=150, prior_bps=1500, tot=[50000000, 58800000], treas=40000, op=(160, 150))
     d26, _ = filing('2026-03-31', 62, 30, 2000000, 170, 1700, prior_eps=160, prior_bps=1600, tot=[58800000, 62720000], treas=40000, op=(170, 160),
-                    filed_shares=2000000)
+                    filed_shares=2000000, tot_plain=121520000, named=True)
     js = {'code': '1001', 'name': 'あおば工業', 'version': EXTRACT_VERSION, 'docs': {'A': d24, 'B': d25, 'C': d26}}
     out, st = assemble('1001', js, date(2026, 7, 1))
     check('決算期の並び（もとの3期＋いちばん古い報告書の前の2期）', out['periods'][-5:], ['2022-03-31', '2023-03-31', '2024-03-31', '2025-03-31', '2026-03-31'])
     check('1株配当（古い期は、いちばん古い報告書の「n期前」の欄）', out['dps_raw'][-5:], [80.0, 90.0, 100.0, 80.0, 62.0])
     check('中間配当', out['dps_interim_raw'][-3:], [50.0, 50.0, 30.0])
     check('発行済株式数', out['shares_fye'][-4:], [1000000.0, 1000000.0, 2000000.0, 2000000.0])
-    check('配当金の総額（中間と期末を足す）', out['div_total'][-3:], [99000000.0, 108800000.0, 121520000.0])
-    check('自己株式数', out['treasury_fye'][-3:], [20000.0, 40000.0, 40000.0])
+    check('配当金の総額（提出日の時点の表の行を足す。「計」の行があっても二重に足さない）', out['div_total'][-3:], [99000000.0, 108800000.0, 121520000.0])
+    check('自己株式数（自社の行。相互保有株式の 50000 は入れない。名前がない年は、いちばん大きい値）', out['treasury_fye'][-3:], [20000.0, 40000.0, 40000.0])
+    check('自己株式数の拾い方の数え', (st['自己株式数：自社の行を使った期'], st['自己株式数：自社の行が分からず、いちばん大きい値を使った期']), (2, 1))
+    check('norm_name', (norm_name('（自己保有株式）　あおば工業株式会社'), norm_name('㈱あおば工業')), ('あおば工業', 'あおば工業'))
+    dx, _ = filing('2026-03-31', 62, 30, 2000000, 170, 1700, tot=[58800000, 62720000], tot_plain=1000)
+    ox, sx = assemble('1002', {'code': '1002', 'version': EXTRACT_VERSION, 'docs': {'X': dx}}, date(2026, 7, 1))
+    check('配当金の総額：どれが「計」か分からない表は空欄にする', (ox['div_total'][-1], sx['配当金の総額：行の形が読めない期']), (None, 1))
     check('分割の比の手がかり（前の期の1株利益の直しから）', out['split_hint'][-3:], [None, 2.0, 1.0])
     check('営業利益（その期の報告書の値）', out['op'][-3:], [150.0, 160.0, 170.0])
     check('自己資本比率は％にする', (out['equity_ratio'], out['equity_asof'], out['equity_latest']), (61.2, '2026-03-31（本決算）', True))
