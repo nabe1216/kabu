@@ -540,6 +540,7 @@ def cmd_build(a) -> int:
             pass
     companies, stats, names = {}, Counter(), Counter()
     shapes, miss_div, miss_tre, miss_div_y, miss_tre_y = Counter(), Counter(), Counter(), Counter(), Counter()
+    miss_bps, miss_op = Counter(), Counter()
     ratios, odd = [], []
     shape = lambda ctx: re.sub(r'\d+', '#', ctx)
     for f in files:
@@ -563,6 +564,18 @@ def cmd_build(a) -> int:
                         shapes[(loc, shape(ctx))] += 1
             # 拾えなかった期に、どんな要素名が載っていたか。と、配当金の総額と「1株配当 ×（発行済株式数 − 自己株式数）」の突き合わせ
             ann = {v['meta'].get('periodEnd'): v['facts'] for v in js['docs'].values() if v['meta'].get('docTypeCode') == DOC_ANNUAL and v.get('facts')}
+            lastp = out['periods'][-1]
+            if lastp in ann:                                 # 直近の期で1株純資産・営業利益が拾えなかった会社に、どんな名前が載っていたか
+                if out['bps'] is None:
+                    for el, ctx, *_ in ann[lastp]:
+                        loc = el.split(':', 1)[-1]
+                        if 'PerShare' in loc and ctx == 'CurrentYearInstant':
+                            miss_bps[loc] += 1
+                if not out['op'] or out['op'][-1] is None:
+                    for el, ctx, *_ in ann[lastp]:
+                        loc = el.split(':', 1)[-1]
+                        if re.search(r'(Operating|Business|Core)(Profit|Income)', loc) and ctx == 'CurrentYearDuration':
+                            miss_op[loc] += 1
             for i, per in enumerate(out['periods']):
                 if per not in ann:
                     continue
@@ -609,6 +622,12 @@ def cmd_build(a) -> int:
                   f'±3％以内 {sum(1 for r in rs if abs(r - 1) <= 0.03) * 100 // m}％、±10％以内 {sum(1 for r in rs if abs(r - 1) <= 0.10) * 100 // m}％')
             print('  10％より外れた期の比：' + '、'.join(f'{k} が {v}期' for k, v in far.most_common(8)))
             print('  外れの大きい例：' + '、'.join(f'{c} {p} {r}' for _, c, p, r in sorted(odd, reverse=True)[:12]))
+        print('\n直近の期の1株純資産が拾えなかった会社の、1株あたりの要素名（連結の欄）')
+        for loc, c in miss_bps.most_common(10):
+            print(f'  {c:6d}  {loc}')
+        print('\n直近の期の営業利益が拾えなかった会社の、利益の要素名（連結の欄）')
+        for loc, c in miss_op.most_common(15):
+            print(f'  {c:6d}  {loc}')
         print('\n配当金の総額の行のコンテキスト（数字は # にした。多い順）')
         for (loc, ctx), c in shapes.most_common(12):
             print(f'  {c:6d}  {loc}  [{ctx}]')
