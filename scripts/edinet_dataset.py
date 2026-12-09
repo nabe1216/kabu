@@ -433,6 +433,16 @@ def assemble(code: str, js: dict, today: date) -> tuple[dict | None, dict]:
         return max(v for _, _, v in rows)
 
     tot, tre = series(div_total), series(treasury)
+    # 桁の確かめ：配当金の総額を「1株配当 ×（発行済株式数 − 自己株式数）」と比べ、20倍より大きいか50分の1より小さければ、
+    # 書類の桁の付け方がおかしいとみて空欄にする（分割の年のずれ（数倍）は残す）。2026年12月10日の全社の突き合わせで、
+    # 7,069期のうち ±3％以内が95％。桁が大きく外れたのは2期（100万倍・1,289倍）だけだった
+    for i in range(len(periods)):
+        dv, sh, t = dps[i], shares[i], tot[i]
+        if None not in (dv, sh, t) and dv > 0 and sh > 0:
+            base = dv * (sh - (tre[i] or 0))
+            if base > 0 and not (0.02 <= t / base <= 20):
+                stat['配当金の総額：1株配当と桁が合わず空欄にした期'] += 1
+                tot[i] = None
 
     # 分割・併合の比の手がかり：次の期の報告書が、前の期の1株利益・1株純資産を直しているか（もとの値 ÷ 直した値）
     k_hint = [None] * len(periods)                        # k_hint[i]：期 i-1 → 期 i の報告書のあいだに反映された分割・併合の比
@@ -676,6 +686,9 @@ def selftest() -> int:
     dx, _ = filing('2026-03-31', 62, 30, 2000000, 170, 1700, tot=[58800000, 62720000], tot_plain=1000)
     ox, sx = assemble('1002', {'code': '1002', 'version': EXTRACT_VERSION, 'docs': {'X': dx}}, date(2026, 7, 1))
     check('配当金の総額：どれが「計」か分からない表は空欄にする', (ox['div_total'][-1], sx['配当金の総額：行の形が読めない期']), (None, 1))
+    dy, _ = filing('2026-03-31', 62, 30, 2000000, 170, 1700, tot=[58800000 * 10**6, 62720000 * 10**6], treas=40000)
+    oy, sy = assemble('1003', {'code': '1003', 'version': EXTRACT_VERSION, 'docs': {'Y': dy}}, date(2026, 7, 1))
+    check('配当金の総額：1株配当と桁が合わない（100万倍）ときは空欄にする', (oy['div_total'][-1], sy['配当金の総額：1株配当と桁が合わず空欄にした期']), (None, 1))
     check('分割の比の手がかり（前の期の1株利益の直しから）', out['split_hint'][-3:], [None, 2.0, 1.0])
     check('営業利益（その期の報告書の値）', out['op'][-3:], [150.0, 160.0, 170.0])
     check('自己資本比率は％にする', (out['equity_ratio'], out['equity_asof'], out['equity_latest']), (61.2, '2026-03-31（本決算）', True))
