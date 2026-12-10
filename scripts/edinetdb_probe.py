@@ -2,7 +2,8 @@
 # -*- coding: utf-8 -*-
 """EDINET DB の REST API の「形」だけを確かめる（点検キット v0.5 の下見。2026年12月10日に追加）。
 
-- キーは環境変数 EDINETDB_API_KEY（GitHub の Secrets）。ないときは何もせずに終わる。
+- キーは環境変数 EDINETDB_API_KEY（GitHub の Secrets）。ないときは、キーなし（EDINET DB の Anonymous 枠。
+  1日100回・IP ごと）で、キーなしで使える所だけを試す（使えない所は 401 が返る）。
 - このリポジトリは公開なので、記録（ログ）には数字の中身を出さない。出すのは、状態コード・回数の残り・
   項目名（キー）・行の数・年度の並び・検索の総数だけ。EDINET DB のデータはファイルにも残さない。
 - 使う回数：9回前後（無料は1日100回。MCP と合算）。
@@ -23,7 +24,10 @@ SEC = os.environ.get("PROBE_SEC_CODES", "7203,8058").strip() or "7203,8058"
 def get(path, params=None):
     q = urllib.parse.urlencode(params or {}, doseq=True)
     url = BASE + path + ("?" + q if q else "")
-    req = urllib.request.Request(url, headers={"X-API-Key": KEY, "User-Agent": "kohaito-kit-probe/0.5", "Accept": "application/json"})
+    headers = {"User-Agent": "kohaito-kit-probe/0.5", "Accept": "application/json"}
+    if KEY:
+        headers["X-API-Key"] = KEY
+    req = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=90) as r:
             return r.status, dict(r.headers), r.read()
@@ -84,8 +88,8 @@ def years_of(rows):
 
 def main():
     if not KEY:
-        print("EDINETDB_API_KEY が登録されていません。何もせずに終わります。")
-        return 0
+        print("EDINETDB_API_KEY が登録されていません。キーなし（Anonymous 枠）で、使える所だけ試します。")
+        show("会社の検索（キー不要）", "/search", {"q": "7203"})
     show("回数の残り", "/usage", None, lambda o: print("plan:", o.get("plan"), o.get("plan_label"),
                                                      "daily_limit:", o.get("daily_limit"), "monthly_limit:", o.get("monthly_limit")))
     show("証券コードで引く（50社まで）", "/companies", {"sec_code": SEC})
