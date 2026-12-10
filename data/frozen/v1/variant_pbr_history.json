@@ -187,6 +187,34 @@
       "price": 2845.5,
       "amount": 284550.0,
       "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-10",
+      "action": "SELL",
+      "code": "1306",
+      "name": "TOPIX連動ETF（待機資金）",
+      "tier": "-",
+      "qty": 917,
+      "price": 409.8,
+      "amount": 375786.60000000003,
+      "buy_price": 412.3118999999999,
+      "buy_date": "2026-12-02",
+      "holding_days": 8,
+      "realized_pl": -2679.198899999936,
+      "realized_pl_pct": -0.71,
+      "tax": 0,
+      "reason": "買い付けの資金に充てる（待機資金の1306を売る）"
+    },
+    {
+      "date": "2026-12-10",
+      "action": "BUY",
+      "code": "7381",
+      "name": "ＣＣＩグループ",
+      "tier": "B",
+      "qty": 400,
+      "price": 939.0,
+      "amount": 375600.0,
+      "reason": "BUY_SIGNAL"
     }
   ],
   "daily_snapshots": [
@@ -261,6 +289,18 @@
       "dividend_total": 0,
       "tax_paid": 1534,
       "holdings_count": 13
+    },
+    {
+      "date": "2026-12-10",
+      "cash": 533.1308000011486,
+      "holdings_value": 4671600.0,
+      "etf_value": 5247489.0,
+      "total_value": 9919622.130800001,
+      "unrealized_pl": -51550.0,
+      "realized_pl": 4871.010300000204,
+      "dividend_total": 0,
+      "tax_paid": 1534,
+      "holdings_count": 14
     }
   ],
   "dividends": []
