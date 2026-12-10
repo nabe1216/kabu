@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-10T02:13:09+09:00",
+ "generated_at": "2026-12-10T11:13:30+09:00",
  "date": "2026-12-10",
  "ok": false,
  "warnings": [
@@ -25,7 +25,7 @@
   "edinet_policy_checked": null,
   "prev_counts": {
    "pass": 101,
-   "buy": 444,
+   "buy": 445,
    "emergency": 116,
    "cut": 39
   },
@@ -40,7 +40,7 @@
    "engine_version": 4
   },
   "overweight": [],
-  "run_minutes": 67.1,
+  "run_minutes": 72.5,
   "big_files": []
  }
 }
