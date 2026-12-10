@@ -1,0 +1,38 @@
+name: edinetdb-probe
+
+# EDINET DB の REST API の「形」だけを確かめる（点検キット v0.5 の下見。2026年12月10日に追加）。
+# - scripts/edinetdb_probe.py：決算データ・決算短信・配当政策の文・一括の検索を1回ずつ呼び、
+#   状態コード・回数の残り・項目名・行の数・年度の並びだけを記録に出す（数字の中身は出さない・ファイルにも残さない）
+# - API キーは GitHub の Secrets の EDINETDB_API_KEY（EDINET DB の管理画面で作る）。ないときは何もせずに終わる
+# - 使う回数は9回前後（無料は1日100回。MCP と合算）
+# - 毎日の判定（generate.py）や検証運用には関係しない
+on:
+  workflow_dispatch:
+    inputs:
+      edinet_code:
+        description: "試す会社の EDINET コード（既定 E02144＝トヨタ自動車）"
+        required: false
+        default: "E02144"
+      sec_codes:
+        description: "証券コードで引く試しに使うコード（カンマ区切り）"
+        required: false
+        default: "7203,8058"
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: EDINET DB の REST API の形を確かめる
+        env:
+          EDINETDB_API_KEY: ${{ secrets.EDINETDB_API_KEY }}
+          PROBE_EDINET_CODE: ${{ github.event.inputs.edinet_code }}
+          PROBE_SEC_CODES: ${{ github.event.inputs.sec_codes }}
+        run: python3 scripts/edinetdb_probe.py
