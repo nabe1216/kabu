@@ -6,7 +6,7 @@
   1日100回・IP ごと）で、キーなしで使える所だけを試す（使えない所は 401 が返る）。
 - このリポジトリは公開なので、記録（ログ）には数字の中身を出さない。出すのは、状態コード・回数の残り・
   項目名（キー）・行の数・年度の並び・検索の総数だけ。EDINET DB のデータはファイルにも残さない。
-- 使う回数：9回前後（無料は1日100回。MCP と合算）。
+- 使う回数：13回前後（無料は1日100回。MCP と合算）。v0.7 の下見（開示の一覧・株式併合の年の配当・保険会社の売上）を12月10日に足した。
 """
 import json
 import os
@@ -18,13 +18,13 @@ import urllib.request
 BASE = "https://edinetdb.jp/v1"
 KEY = os.environ.get("EDINETDB_API_KEY", "").strip()
 CODE = os.environ.get("PROBE_EDINET_CODE", "E02144").strip() or "E02144"
-SEC = os.environ.get("PROBE_SEC_CODES", "7203,8058").strip() or "7203,8058"
+SEC = os.environ.get("PROBE_SEC_CODES", "7203,8058,8309,8750").strip() or "7203,8058,8309,8750"
 
 
 def get(path, params=None):
     q = urllib.parse.urlencode(params or {}, doseq=True)
     url = BASE + path + ("?" + q if q else "")
-    headers = {"User-Agent": "kohaito-kit-probe/0.5", "Accept": "application/json"}
+    headers = {"User-Agent": "kohaito-kit-probe/0.7", "Accept": "application/json"}
     if KEY:
         headers["X-API-Key"] = KEY
     req = urllib.request.Request(url, headers=headers)
@@ -86,13 +86,45 @@ def years_of(rows):
     return ys
 
 
+def rows_of(o):
+    rows = o.get("data") if isinstance(o, dict) else o
+    if isinstance(o, dict) and not isinstance(rows, list):
+        rows = next((v for v in o.values() if isinstance(v, list)), [])
+    return [r for r in (rows or []) if isinstance(r, dict)]
+
+
+def presence(rows, words):
+    """項目名に words のどれかを含む項目について、値が入っている年度だけを出す（値そのものは出さない）。"""
+    out = {}
+    for r in rows:
+        y = r.get("fiscal_year", r.get("fiscalYear"))
+        for k, v in r.items():
+            if any(w in k.lower() for w in words):
+                out.setdefault(k, [])
+                if v not in (None, "", 0):
+                    out[k].append(y)
+    for k in sorted(out):
+        print(f"  {k}: 値のある年度 {out[k]}")
+
+
+def codes_of(o):
+    m = {}
+    for c in rows_of(o) or (o.get("companies") if isinstance(o, dict) else []) or []:
+        if isinstance(c, dict):
+            sc = str(c.get("sec_code") or c.get("secCode") or "")[:4]
+            ec = c.get("edinet_code") or c.get("edinetCode")
+            if sc and ec:
+                m[sc] = ec
+    return m
+
+
 def main():
     if not KEY:
         print("EDINETDB_API_KEY が登録されていません。キーなし（Anonymous 枠）で、使える所だけ試します。")
         show("会社の検索（キー不要）", "/search", {"q": "7203"})
     show("回数の残り", "/usage", None, lambda o: print("plan:", o.get("plan"), o.get("plan_label"),
                                                      "daily_limit:", o.get("daily_limit"), "monthly_limit:", o.get("monthly_limit")))
-    show("証券コードで引く（50社まで）", "/companies", {"sec_code": SEC})
+    comp = show("証券コードで引く（50社まで）", "/companies", {"sec_code": SEC})
 
     def fin_extra(o):
         rows = o.get("data") if isinstance(o, dict) else o
@@ -101,7 +133,12 @@ def main():
         print("行の数:", len(rows or []), " 年度:", years_of(rows))
     show("決算データ（年次・years=10）", f"/companies/{CODE}/financials", {"years": 10, "include_nulls": "true"}, fin_extra)
     show("決算データ（年次・years を付けない）", f"/companies/{CODE}/financials", {}, fin_extra)
-    show("決算短信（limit=1）", f"/companies/{CODE}/earnings", {"limit": 1})
+    def earn_extra(o):
+        rows = rows_of(o)
+        print("行の数:", len(rows), " 期と四半期:",
+              [(r.get("fiscal_year", r.get("fiscalYear")), r.get("quarter"), r.get("period_end") or r.get("periodEnd"))
+               for r in rows])
+    show("決算短信（limit=5。キット v0.7 の取り方）", f"/companies/{CODE}/earnings", {"limit": 5}, earn_extra)
 
     def tb_extra(o):
         secs = o.get("sections") if isinstance(o, dict) else None
@@ -131,6 +168,36 @@ def main():
     conds = [{"metric": m, "operator": "gte", "value": -1e6} for m in ("bps", "payout-ratio", "equity-ratio")]
     show("一括の検索（1株純資産・配当性向・自己資本比率）", "/screener",
          {"conditions": json.dumps(conds), "market": "prime", "limit": 5}, scr_extra)
+
+    # キット v0.7 の下見：開示の一覧（差分の取り直し）・株式併合の年の配当の項目・保険会社の売上の項目
+    import datetime as _dt
+    since = (_dt.date.today() - _dt.timedelta(days=2)).isoformat()
+
+    def ev_extra(o):
+        if isinstance(o, dict):
+            rows = o.get("events") or o.get("data") or []
+        else:
+            rows = o if isinstance(o, list) else []
+        print("件数:", len(rows), " total:", o.get("total") if isinstance(o, dict) else None,
+              " 種類:", sorted({str(r.get("event_type")) for r in rows if isinstance(r, dict)}))
+        keys = sorted({k for r in rows if isinstance(r, dict) for k in r})
+        print("行の項目:", keys)
+    show("開示の一覧（detected_since・limit=5）", "/events",
+         {"detected_since": since + "T00:00:00Z", "limit": 5}, ev_extra)
+    show("開示の一覧（種類で絞る・limit=5）", "/events",
+         {"since": since, "event_type": "earnings_summary", "limit": 5}, ev_extra)
+
+    m = codes_of(comp) if comp else {}
+    print("\n証券コード → EDINET コード:", m)
+    for sc, label, words in (("8309", "株式併合の年（2017年）の配当の項目", ("divid", "dps")),
+                             ("8750", "保険会社の売上の項目", ("revenue", "sales", "income", "premium"))):
+        ec = m.get(sc)
+        if not ec:
+            print(f"\n### {label}：{sc} の EDINET コードが分からないので飛ばす（PROBE_SEC_CODES に {sc} を入れる）")
+            continue
+        o = show(f"{label}（{sc}）", f"/companies/{ec}/financials", {"years": 10, "include_nulls": "true"})
+        if o:
+            presence(rows_of(o), words)
     return 0
 
 

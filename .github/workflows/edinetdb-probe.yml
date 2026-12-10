@@ -4,7 +4,7 @@ name: edinetdb-probe
 # - scripts/edinetdb_probe.py：決算データ・決算短信・配当政策の文・一括の検索を1回ずつ呼び、
 #   状態コード・回数の残り・項目名・行の数・年度の並びだけを記録に出す（数字の中身は出さない・ファイルにも残さない）
 # - API キーは GitHub の Secrets の EDINETDB_API_KEY（EDINET DB の管理画面で作る）。ないときは何もせずに終わる
-# - 使う回数は9回前後（無料は1日100回。MCP と合算）
+# - 使う回数は13回前後（無料は1日100回。MCP と合算）。12月10日に開示の一覧・株式併合の年の配当・保険会社の売上の下見を足した
 # - 毎日の判定（generate.py）や検証運用には関係しない
 on:
   workflow_dispatch:
@@ -16,7 +16,7 @@ on:
       sec_codes:
         description: "証券コードで引く試しに使うコード（カンマ区切り）"
         required: false
-        default: "7203,8058"
+        default: "7203,8058,8309,8750"
 
 permissions:
   contents: read
