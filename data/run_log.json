@@ -284,5 +284,18 @@
    "price_date": "2026-12-10",
    "decided_from": "2026-12-09"
   }
+ },
+ {
+  "run_id": "48707735702",
+  "event": "schedule",
+  "started_at": "2026-12-11T12:42:19+09:00",
+  "basis": "確報予定時刻前か取引時間中",
+  "generated_at": "2026-12-11T13:44:40.872290+09:00",
+  "price_date": "2026-12-10",
+  "judged_saved_at": "2026-12-11T02:02:53+09:00",
+  "processed": {
+   "price_date": "2026-12-10",
+   "decided_from": "2026-12-09"
+  }
  }
 ]
