@@ -7937,13 +7937,18 @@
   },
   "7327": {
    "doc_id": "S100YAX4",
-   "flags": [],
+   "flags": [
+    "原則"
+   ],
+   "labels": [
+    "配当を累進的に"
+   ],
    "method": "csv",
    "name": "第四北越フィナンシャルグループ",
    "period_end": "2026-03-31",
-   "phrase": null,
-   "progressive": false,
-   "snippet": null,
+   "phrase": "配当を累進的に",
+   "progressive": true,
+   "snippet": "具体的には、1株当たり配当金は原則として累進的とし、配当性向は40%程度とします。",
    "submitted": "2026-06-12",
    "text_len": 844
   },
@@ -12407,11 +12412,11 @@
    "csv": 965,
    "none": 1
   },
-  "progressive": 172,
+  "progressive": 173,
   "read_now": 966,
   "targets": 969
  },
  "days": 460,
- "parser_version": 1,
+ "parser_version": 2,
  "source": "出典：EDINET（金融庁）に提出された有価証券報告書の【配当政策】。DIVIDEND HEIST が判定のために文を抜き出し・加工した（公共データ利用規約 第1.0版）。判定は言葉による機械的なもので、会社の約束の全部を表すものではない"
 }
