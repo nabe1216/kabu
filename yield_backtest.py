@@ -2470,6 +2470,21 @@ VX_ROWS = (("M", "au_m", "検証の決まり（本番）"), ("P1", "au_p1", "PBR
            ("E1", "au_e1", "PER 1.4倍超"), ("E2", "au_e2", "PER 1.7倍超"), ("A3", "au_a3", "3つそろったとき"),
            ("O1", "au_o1", "利回り7割未満（参考）"), ("O2", "au_o2", "利回り6割未満（参考）"), ("Y2", "au_y2", "利回り2.0％割れ（参考）"))
 VALX_INFO: dict = {}             # PER・PBR の過去比の列の要約（val_exit_report で使う）
+# ── 2026年12月12日：減配・減益のあとも持ち続ける形（ワタナベさんのやり方）。計画は hold3_plan_2026-12-12（結果を見る前に保存）──
+#   どれも M の上に載せる（データ・約定・配当・税・揃え直しは M と同じ）。3％は買う条件と同じ線、2％は本人の言葉。ほかの値は試さない
+VARIANTS.update({
+    "au_w1": _lab_rule("W1 M＋営業利益の減少では売らない（減配3割以上では売る）", **_AU_M_KW, **dict(_AU_BASE, exit_on_op=False)),
+    "au_w2": _lab_rule("W2 W1＋3割以上の減配でも利回り3％以上なら持つ", **_AU_M_KW,
+                       **dict(_AU_BASE, exit_on_op=False, emg_sell={"cut_min": 0.30, "hold_yield": 3.0})),
+    "au_w3": _lab_rule("W3 W1＋3割以上の減配でも利回り2％以上なら持つ", **_AU_M_KW,
+                       **dict(_AU_BASE, exit_on_op=False, emg_sell={"cut_min": 0.30, "hold_yield": 2.0})),
+    "au_w4": _lab_rule("W4 M＋利回り3％以上なら深い減配・減益でも持つ（赤字転落・無配は必ず売る）", **_AU_M_KW,
+                       **dict(_AU_BASE, emg_sell={"cut_min": 0.30, "hold_yield": 3.0, "always_red": True, "always_nodiv": True})),
+    "au_e4": _lab_rule("E4 M＋減配・減益でも売らない（参考）", **_AU_M_KW, **dict(_AU_BASE, exit_on_cut=False, exit_on_op=False)),
+})
+H3_ROWS = (("M", "au_m", "本番（いまの note）"), ("W1", "au_w1", "減益では売らない"), ("W2", "au_w2", "W1＋利回り3％以上なら持つ"),
+           ("W3", "au_w3", "W1＋利回り2％以上なら持つ"), ("W4", "au_w4", "利回り3％以上なら持つ＋赤字・無配は売る"),
+           ("E4", "au_e4", "売らない（参考）"))
 # ── 2026年12月7日：持ち株の買い増しを、自分の取得単価で絞る。計画は cost_gate_plan_2026-12-07 ──
 VARIANTS.update({
     "au_c1": _lab_rule("C1 M＋買い増しは株価が自分の取得単価以下のときだけ", **_AU_M_KW, **dict(_AU_BASE, topup_cost_gate="le")),
@@ -11407,6 +11422,92 @@ def val_exit_report(gf: pd.DataFrame, cond_cols: list, args) -> dict:
     return res
 
 
+def hold3_report(gf: pd.DataFrame, cond_cols: list, args) -> dict:
+    """減配・減益のあとも持ち続ける形（ワタナベさんのやり方）を本番と比べる（2026年12月12日。計画は hold3_plan_2026-12-12）。"""
+    cap_ = float(args.capital)
+    print("\n【減配・減益のあとも持ち続ける形：本番（いまの note）と比べる】（9年分・24条件。計画は hold3_plan_2026-12-12・結果を見る前に保存）")
+    print(f"  元本 {cap_ / 1e4:,.0f}万円。比べる相手は M。どの形も、印が立った持ち株は買い増さない（M と同じ）。判定は月末")
+    print("  判定の線 … これまでと同じ判定（清算後と評価額で分かれたら決められない）と「多少の差」（平均 −0.3pt 以上・最悪 −2.0pt 以上・評価額 −0.3pt 以上）")
+    print("  予想 … どれも良いにはならない／W1 は −0.2〜−0.6pt・最悪の差で通らない方に6割／W2 は通らない／W3 は最悪の差が −2.5pt より悪く通らない／"
+          "W4 は平均 ±0.3pt・最悪の差が境目／E4 は −0.3〜−0.8pt・最悪 −3pt 前後")
+
+    def cat(x):
+        if x.empty:
+            return "—"
+        w, l, m = float((x > 0).mean()), float((x < 0).mean()), float(x.mean())
+        if w >= 0.85 and m >= 1.0:
+            return "良い"
+        if l >= 0.85:
+            return "悪い"
+        if m >= -0.5 and float(x.min()) >= -1.0 and l < 0.85:
+            return "同じくらい"
+        return "決められない"
+
+    def mean_(g_, c):
+        return float(g_[c].mean()) if c in g_.columns else float("nan")
+
+    pl = gf.pivot_table(index=cond_cols, columns="ルール", values="清算後年率")
+    pm = gf.pivot_table(index=cond_cols, columns="ルール", values="評価額年率")
+    print(f"\n  {'形':<34}{'清算後':>8}{'最悪':>8}{'評価額':>8}{'最大下落':>9}{'受取配当':>9}{'印で売った/年':>11}{'持った/年':>9}{'売り/年':>8}")
+    for k_, n_, sh_ in H3_ROWS:
+        g_ = gf[gf["ルール"] == VARIANTS[n_]["label"]]
+        if g_.empty:
+            print(f"  {k_} {sh_} … 結果なし")
+            continue
+        yy_ = g_["期間"].map(lambda sp: max((pd.Timestamp(sp.split("〜")[1]) - pd.Timestamp(sp.split("〜")[0])).days / 365.25, 0.5))
+        emg_ = float((g_["緊急売り"] / yy_).mean()) if "緊急売り" in g_.columns else float("nan")
+        held_ = float((g_["持った回数"] / yy_).mean()) if "持った回数" in g_.columns else float("nan")
+        print(f"  {(k_ + ' ' + sh_):<34}{g_['清算後年率'].mean():>7.1f}％{g_['清算後年率'].min():>7.1f}％{g_['評価額年率'].mean():>7.1f}％"
+              f"{g_['最大下落'].mean():>8.1f}％{mean_(g_, '受取配当'):>8.2f}％{emg_:>10.2f}回{held_:>8.2f}回{g_['売り/年'].mean():>8.1f}")
+    res = {}
+    L0 = VARIANTS["au_m"]["label"]
+    print(f"\n  本番との差 … {'比べ':<10}{'平均の差':>9}{'最悪の差':>9}{'評価額の差':>10}{'上回った':>8}  判定・多少の差")
+    for k_, n_, sh_ in H3_ROWS[1:]:
+        La = VARIANTS[n_]["label"]
+        if La not in pl.columns or L0 not in pl.columns:
+            print(f"           {k_} − M … 結果なし")
+            continue
+        d_ = (pl[La] - pl[L0]).dropna()
+        dm_ = (pm[La] - pm[L0]).dropna()
+        j_, jm_ = cat(d_), cat(dm_)
+        jj = j_ if j_ == jm_ else "決められない"
+        ok_ = hold2_pass(d_, dm_)
+        res[k_] = (jj, ok_, float(d_.mean()), float(d_.min()), float(dm_.mean()))
+        print(f"           {(k_ + ' − M'):<12}{d_.mean():>+8.2f}{d_.min():>+9.2f}{dm_.mean():>+10.2f}{float((d_ > 0).mean()) * 100:>7.0f}％  "
+              f"{jj if j_ == jm_ else f'決められない（清算後「{j_}」・評価額「{jm_}」）'}・{'通る' if ok_ else '通らない'}"
+              + ("（参考）" if k_ == "E4" else ""))
+        if "期間" in d_.index.names:
+            by_ = d_.groupby(level="期間").mean()
+            print("             期間ごとの平均の差：" + " ／ ".join(f"{str(sp_)} {v_:+.2f}" for sp_, v_ in by_.items()))
+    print("\n  使い方（先に決めたこと）")
+    p_ = {k_: res[k_][1] for k_ in ("W1", "W2", "W3", "W4") if k_ in res}
+    if p_.get("W2") or p_.get("W3"):
+        pick_ = "W2" if p_.get("W2") else "W3"
+        print(f"    {pick_} が「多少の差」を通った → note の手放す条件を、ワタナベさんのやり方（{pick_}）に合わせて変える案を出す。"
+              "ワタナベさんの OK・GPT の確認・キットの直しが要る")
+        res["pick"] = pick_
+    elif p_.get("W1") or p_.get("W4"):
+        ok_ = [k_ for k_ in ("W1", "W4") if p_.get(k_)]
+        if len(ok_) == 2:
+            hd_ = {}
+            for k_ in ok_:
+                g_ = gf[gf["ルール"] == VARIANTS[dict((a_, b_) for a_, b_, _ in H3_ROWS)[k_]]["label"]]
+                yy_ = g_["期間"].map(lambda sp: max((pd.Timestamp(sp.split("〜")[1]) - pd.Timestamp(sp.split("〜")[0])).days / 365.25, 0.5))
+                hd_[k_] = float((g_["持った回数"] / yy_).mean()) if "持った回数" in g_.columns else 0.0
+            pick_ = max(ok_, key=lambda k_: hd_[k_])
+        else:
+            pick_ = ok_[0]
+        print(f"    W2・W3 は通らず、{'・'.join(ok_)} が通った → {pick_} を「ワタナベさんのやり方に近い形」として諮る")
+        res["pick"] = pick_
+    else:
+        print("    どれも「多少の差」を通らなかった → note の決まりは M のまま。note の「いま自分のお金で使っている決まり」の書き方を直すか、"
+              "やり方を M に寄せるかを諮る")
+        res["pick"] = None
+    print("  （約8年・1つの期間で、本番の決まりを作ってきた期間。上げ相場が長く、持ち続ける形に有利な向きもある。"
+          "「配当を守る会社」はいまの一覧＝後出し。結果は公開しない）")
+    return res
+
+
 def cost_gate_report(gf: pd.DataFrame, cond_cols: list, args) -> dict:
     """持ち株の買い増しを自分の取得単価で絞る形を、本番と比べる（2026年12月7日。計画は cost_gate_plan_2026-12-07）。"""
     cap_ = float(args.capital)
@@ -20171,6 +20272,14 @@ def main() -> int:
         args.audit_fix, args.liq_metric, args.grid = True, True, True
         args.only = "au_p1,au_m,au_p2,au_e1,au_e2,au_a3,au_o1,au_o2,au_y2"
         log.info("PER・PBR の過去比で売る形の確かめ：予想配当は本番 v5.2 の選び方。比べるルール %s", args.only)
+    args.hold3_test = False
+    if (args.only or "").strip() == "hold3_test":
+        # 2026年12月12日：減配・減益のあとも持ち続ける形（ワタナベさんのやり方）。計画は hold3_plan_2026-12-12
+        globals()["FORECAST_V52"] = True
+        args.hold3_test = True
+        args.audit_fix, args.liq_metric, args.grid = True, True, True
+        args.only = "au_w1,au_m,au_w2,au_w3,au_w4,au_e4"
+        log.info("減配・減益のあとも持ち続ける形の確かめ：予想配当は本番 v5.2 の選び方。比べるルール %s", args.only)
     args.cost_gate = False
     if (args.only or "").strip() == "cost_gate":
         # 2026年12月7日：持ち株の買い増しを、自分の取得単価で絞る。計画は cost_gate_plan_2026-12-07
@@ -24292,6 +24401,12 @@ def main() -> int:
                 val_exit_report(gf, cond_cols, args)
             except Exception as e_:
                 log.exception("PER・PBR の過去比で売る形の確かめを出せませんでした: %s", e_)
+
+        if getattr(args, "hold3_test", False) and nm and nm[0] == "au_w1":
+            try:
+                hold3_report(gf, cond_cols, args)
+            except Exception as e_:
+                log.exception("減配・減益のあとも持ち続ける形の確かめを出せませんでした: %s", e_)
 
         if getattr(args, "cost_gate", False) and nm and nm[0] == "au_c1":
             try:
