@@ -2482,6 +2482,15 @@ VARIANTS.update({
                        **dict(_AU_BASE, emg_sell={"cut_min": 0.30, "hold_yield": 3.0, "always_red": True, "always_nodiv": True})),
     "au_e4": _lab_rule("E4 M＋減配・減益でも売らない（参考）", **_AU_M_KW, **dict(_AU_BASE, exit_on_cut=False, exit_on_op=False)),
 })
+# ── 2026年12月12日：組 S（と A）だけ、営業利益の減少では売らない形。計画は hold4_plan_2026-12-12（結果を見る前に保存）──
+VARIANTS.update({
+    "au_w5": _lab_rule("W5 M＋組Sは営業利益の減少だけでは売らない（3割以上の減配・無配・赤字転落では売る）", **_AU_M_KW,
+                       **dict(_AU_BASE, emg_sell={"cut_min": 0.30, "op_hold_tiers": ["S"]})),
+    "au_w6": _lab_rule("W6 M＋組S・Aは営業利益の減少だけでは売らない（3割以上の減配・無配・赤字転落では売る）", **_AU_M_KW,
+                       **dict(_AU_BASE, emg_sell={"cut_min": 0.30, "op_hold_tiers": ["S", "A"]})),
+})
+H4_ROWS = (("M", "au_m", "本番（いまの note）"), ("W5", "au_w5", "組Sは減益では売らない"),
+           ("W6", "au_w6", "組S・Aは減益では売らない"))
 H3_ROWS = (("M", "au_m", "本番（いまの note）"), ("W1", "au_w1", "減益では売らない"), ("W2", "au_w2", "W1＋利回り3％以上なら持つ"),
            ("W3", "au_w3", "W1＋利回り2％以上なら持つ"), ("W4", "au_w4", "利回り3％以上なら持つ＋赤字・無配は売る"),
            ("E4", "au_e4", "売らない（参考）"))
@@ -6951,6 +6960,11 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
                 if _sell and emg_sell.get("op_hold_yield") is not None and not emg_sell.get("both") \
                         and not _c_ok and _o_ok and _num(row.get("yield")) \
                         and float(row.get("yield")) >= float(emg_sell["op_hold_yield"]):
+                    _sell = False
+                # 2026年12月12日（hold4_plan）：その組なら、営業利益の減少だけでは売らない（3割以上の減配・赤字転落では売る）
+                if _sell and emg_sell.get("op_hold_tiers") and not emg_sell.get("both") and not _c_ok and _o_ok \
+                        and str(row.get("tier", "B")) in set(emg_sell["op_hold_tiers"]) \
+                        and not (_num(_ocv) and float(_ocv) <= -1.0):
                     _sell = False
                 if emg_sell.get("always_red") and bool(_opd) and _num(_ocv) and float(_ocv) <= -1.0:
                     _sell = True
@@ -11505,6 +11519,80 @@ def hold3_report(gf: pd.DataFrame, cond_cols: list, args) -> dict:
         res["pick"] = None
     print("  （約8年・1つの期間で、本番の決まりを作ってきた期間。上げ相場が長く、持ち続ける形に有利な向きもある。"
           "「配当を守る会社」はいまの一覧＝後出し。結果は公開しない）")
+    return res
+
+
+def hold4_report(gf: pd.DataFrame, cond_cols: list, args) -> dict:
+    """組 S（と A）だけ、営業利益の減少では売らない形を本番と比べる（2026年12月12日。計画は hold4_plan_2026-12-12）。"""
+    cap_ = float(args.capital)
+    print("\n【組 S（と A）だけ減益では売らない形：本番（いまの note）と比べる】（9年分・24条件。計画は hold4_plan_2026-12-12・結果を見る前に保存）")
+    print(f"  元本 {cap_ / 1e4:,.0f}万円。比べる相手は M。組は M と同じ列。3割以上の減配・無配・赤字転落では売る。持っているあいだは買い増さない")
+    print("  判定の線 … これまでと同じ判定（清算後と評価額で分かれたら決められない）と「多少の差」（平均 −0.3pt 以上・最悪 −2.0pt 以上・評価額 −0.3pt 以上）")
+    print("  予想 … W5 は平均 −0.1〜+0.2pt・最悪の差 −0.8〜−2.2pt で通る見込み5割強／W6 は平均 −0.1〜−0.3pt・最悪の差で通らない見込み6〜7割／どちらも良いにはならない")
+
+    def cat(x):
+        if x.empty:
+            return "—"
+        w, l, m = float((x > 0).mean()), float((x < 0).mean()), float(x.mean())
+        if w >= 0.85 and m >= 1.0:
+            return "良い"
+        if l >= 0.85:
+            return "悪い"
+        if m >= -0.5 and float(x.min()) >= -1.0 and l < 0.85:
+            return "同じくらい"
+        return "決められない"
+
+    def mean_(g_, c):
+        return float(g_[c].mean()) if c in g_.columns else float("nan")
+
+    def per_year(g_, c):
+        if c not in g_.columns:
+            return float("nan")
+        yy_ = g_["期間"].map(lambda sp: max((pd.Timestamp(sp.split("〜")[1]) - pd.Timestamp(sp.split("〜")[0])).days / 365.25, 0.5))
+        return float((g_[c] / yy_).mean())
+
+    pl = gf.pivot_table(index=cond_cols, columns="ルール", values="清算後年率")
+    pm = gf.pivot_table(index=cond_cols, columns="ルール", values="評価額年率")
+    print(f"\n  {'形':<30}{'清算後':>8}{'最悪':>8}{'評価額':>8}{'最大下落':>9}{'受取配当':>9}{'印で売った/年':>11}{'持った/年':>9}{'売り/年':>8}")
+    for k_, n_, sh_ in H4_ROWS:
+        g_ = gf[gf["ルール"] == VARIANTS[n_]["label"]]
+        if g_.empty:
+            print(f"  {k_} {sh_} … 結果なし")
+            continue
+        print(f"  {(k_ + ' ' + sh_):<30}{g_['清算後年率'].mean():>7.1f}％{g_['清算後年率'].min():>7.1f}％{g_['評価額年率'].mean():>7.1f}％"
+              f"{g_['最大下落'].mean():>8.1f}％{mean_(g_, '受取配当'):>8.2f}％{per_year(g_, '緊急売り'):>10.2f}回{per_year(g_, '持った回数'):>8.2f}回"
+              f"{g_['売り/年'].mean():>8.1f}")
+    res = {}
+    L0 = VARIANTS["au_m"]["label"]
+    print(f"\n  本番との差 … {'比べ':<10}{'平均の差':>9}{'最悪の差':>9}{'評価額の差':>10}{'上回った':>8}  判定・多少の差")
+    for k_, n_, sh_ in H4_ROWS[1:]:
+        La = VARIANTS[n_]["label"]
+        if La not in pl.columns or L0 not in pl.columns:
+            print(f"           {k_} − M … 結果なし")
+            continue
+        d_ = (pl[La] - pl[L0]).dropna()
+        dm_ = (pm[La] - pm[L0]).dropna()
+        j_, jm_ = cat(d_), cat(dm_)
+        jj = j_ if j_ == jm_ else "決められない"
+        ok_ = hold2_pass(d_, dm_)
+        g_ = gf[gf["ルール"] == La]
+        res[k_] = (jj, ok_, float(d_.mean()), float(d_.min()), float(dm_.mean()), per_year(g_, "持った回数"))
+        print(f"           {(k_ + ' − M'):<12}{d_.mean():>+8.2f}{d_.min():>+9.2f}{dm_.mean():>+10.2f}{float((d_ > 0).mean()) * 100:>7.0f}％  "
+              f"{jj if j_ == jm_ else f'決められない（清算後「{j_}」・評価額「{jm_}」）'}・{'通る' if ok_ else '通らない'}")
+        if "期間" in d_.index.names:
+            by_ = d_.groupby(level="期間").mean()
+            print("             期間ごとの平均の差：" + " ／ ".join(f"{str(sp_)} {v_:+.2f}" for sp_, v_ in by_.items()))
+    print("\n  使い方（先に決めたこと）")
+    ok_ = [k_ for k_ in ("W5", "W6") if k_ in res and res[k_][1]]
+    if ok_:
+        pick_ = max(ok_, key=lambda k_: res[k_][5]) if len(ok_) == 2 else ok_[0]
+        print(f"    {'・'.join(ok_)} が「多少の差」を通った → {pick_} を note の手放す条件に足す案として出す。"
+              "組 S の一覧は後出しなので、効き目は実際より良く出ている向きがあると添える。ワタナベさんの OK・GPT の確認・キットの直しが要る")
+        res["pick"] = pick_
+    else:
+        print("    どちらも「多少の差」を通らなかった → note は M のまま。「組 S でも例外にしない」と伝える")
+        res["pick"] = None
+    print("  （hold3 と同じ約8年・1つの期間で続けて試している。組 S は社数・出来事が少なく、一覧は後出し。結果は公開しない）")
     return res
 
 
@@ -20280,6 +20368,14 @@ def main() -> int:
         args.audit_fix, args.liq_metric, args.grid = True, True, True
         args.only = "au_w1,au_m,au_w2,au_w3,au_w4,au_e4"
         log.info("減配・減益のあとも持ち続ける形の確かめ：予想配当は本番 v5.2 の選び方。比べるルール %s", args.only)
+    args.hold4_test = False
+    if (args.only or "").strip() == "hold4_test":
+        # 2026年12月12日：組 S（と A）だけ、営業利益の減少では売らない形。計画は hold4_plan_2026-12-12
+        globals()["FORECAST_V52"] = True
+        args.hold4_test = True
+        args.audit_fix, args.liq_metric, args.grid = True, True, True
+        args.only = "au_w5,au_m,au_w6"
+        log.info("組 S（と A）だけ減益では売らない形の確かめ：予想配当は本番 v5.2 の選び方。比べるルール %s", args.only)
     args.cost_gate = False
     if (args.only or "").strip() == "cost_gate":
         # 2026年12月7日：持ち株の買い増しを、自分の取得単価で絞る。計画は cost_gate_plan_2026-12-07
@@ -24407,6 +24503,12 @@ def main() -> int:
                 hold3_report(gf, cond_cols, args)
             except Exception as e_:
                 log.exception("減配・減益のあとも持ち続ける形の確かめを出せませんでした: %s", e_)
+
+        if getattr(args, "hold4_test", False) and nm and nm[0] == "au_w5":
+            try:
+                hold4_report(gf, cond_cols, args)
+            except Exception as e_:
+                log.exception("組 S（と A）だけ減益では売らない形の確かめを出せませんでした: %s", e_)
 
         if getattr(args, "cost_gate", False) and nm and nm[0] == "au_c1":
             try:
