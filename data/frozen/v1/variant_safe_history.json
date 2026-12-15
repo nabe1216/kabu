@@ -247,6 +247,34 @@
       "price": 3200.0,
       "amount": 320000.0,
       "reason": "BUY_SIGNAL"
+    },
+    {
+      "date": "2026-12-15",
+      "action": "SELL",
+      "code": "8111",
+      "name": "ゴールドウイン",
+      "tier": "A",
+      "qty": 300,
+      "price": 2115.0,
+      "amount": 634500.0,
+      "buy_price": 2178.5,
+      "buy_date": "2026-12-02",
+      "holding_days": 13,
+      "realized_pl": -19050.0,
+      "realized_pl_pct": -2.91,
+      "tax": 0,
+      "reason": "12月の損出し（売り。同じ株数をすぐ買い戻す）"
+    },
+    {
+      "date": "2026-12-15",
+      "action": "BUY",
+      "code": "8111",
+      "name": "ゴールドウイン",
+      "tier": "A",
+      "qty": 300,
+      "price": 2115.0,
+      "amount": 634500.0,
+      "reason": "12月の損出し（買い戻し）"
     }
   ],
   "daily_snapshots": [
@@ -354,6 +382,18 @@
       "total_value": 10039378.671,
       "unrealized_pl": 110000.0,
       "realized_pl": -817.9046999999691,
+      "dividend_total": 0,
+      "tax_paid": 0,
+      "holdings_count": 20
+    },
+    {
+      "date": "2026-12-15",
+      "cash": 672.8710000003921,
+      "holdings_value": 7453250.0,
+      "etf_value": 2548564.8,
+      "total_value": 10002487.671,
+      "unrealized_pl": 111350.0,
+      "realized_pl": -19867.90469999997,
       "dividend_total": 0,
       "tax_paid": 0,
       "holdings_count": 20
