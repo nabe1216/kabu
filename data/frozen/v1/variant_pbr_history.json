@@ -523,6 +523,34 @@
       "price": 890.0,
       "amount": 356000.0,
       "reason": "12月の損出し（買い戻し）"
+    },
+    {
+      "date": "2026-12-16",
+      "action": "SELL",
+      "code": "1306",
+      "name": "TOPIX連動ETF（待機資金）",
+      "tier": "-",
+      "qty": 1561,
+      "price": 393.9,
+      "amount": 614877.8999999999,
+      "buy_price": 412.3118999999999,
+      "buy_date": "2026-12-02",
+      "holding_days": 14,
+      "realized_pl": -29355.853799999873,
+      "realized_pl_pct": -4.56,
+      "tax": 0,
+      "reason": "買い付けの資金に充てる（待機資金の1306を売る）"
+    },
+    {
+      "date": "2026-12-16",
+      "action": "BUY",
+      "code": "7180",
+      "name": "九州フィナンシャルグループ",
+      "tier": "A",
+      "qty": 500,
+      "price": 1228.5,
+      "amount": 614250.0,
+      "reason": "BUY_SIGNAL"
     }
   ],
   "daily_snapshots": [
@@ -645,6 +673,18 @@
       "dividend_total": 0,
       "tax_paid": 1534,
       "holdings_count": 19
+    },
+    {
+      "date": "2026-12-16",
+      "cash": 759.0221000008751,
+      "holdings_value": 7790400.0,
+      "etf_value": 1859995.7999999998,
+      "total_value": 9651154.8221,
+      "unrealized_pl": -30550.0,
+      "realized_pl": -229820.18609999947,
+      "dividend_total": 0,
+      "tax_paid": 1534,
+      "holdings_count": 20
     }
   ],
   "dividends": []
