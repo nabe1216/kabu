@@ -2509,6 +2509,36 @@ VARIANTS.update({
 H5_ROWS = (("M", "au_m", "本番（いまの note）"), ("Y1", "au_y1", "Sの順番を過去12か月の位置で"),
            ("Y2", "au_y2", "Sは過去12か月の中央値以上で買う"), ("Y3", "au_y3", "Sは過去36か月の中央値以上で買う"),
            ("Y4", "au_y4", "Sは過去36か月の上位25％で買う"), ("Y5", "au_y5", "Sを上位25％の月に1.25倍まで買い増す"))
+# ── 2026年12月17日：20年分で note の決まりを確かめる（long_note）。計画は long_note_plan_2026-12-17（結果を見る前に保存）──
+#   g の付く形は、組をその月末に分かる情報だけで作る（tier_pit_grow。2026年10月12日に作った定義のまま）：
+#     その月末の時価総額で全体の上位30か同じ33業種の上位3（add_pit_tiers）＝業界の上位、
+#     直近3回の通期どうしの比べのうち2回以上で年間配当が増え、記録のある範囲（最大10期）で減っていない（grow_timeline）＝配当を守る会社の代わり。
+#     両方で S・片方で A・どちらでもなければ B。ほかは比べる相手と同じ（データ・約定・配当・税・揃え直し）
+VARIANTS.update({
+    "au_mgrow": _lab_rule("M_g M の組をその月末の情報だけで（業界の上位×増配の実績）", **dict(_AU_M_FULL, tier_col="tier_pit_grow")),
+    "au_meq": _lab_rule("M_eq M＋組の金額を同じに（S1・A1・B1。参考）",
+                        **dict(_AU_M_FULL, tier_weight={"S": 1.0, "A": 1.0, "B": 1.0})),
+})
+VARIANTS["au_w5g"] = dict(VARIANTS["au_w5"], tier_col="tier_pit_grow",
+                          label="W5_g W5 の組をその月末の情報だけで（業界の上位×増配の実績）")
+for _k in ("au_y1", "au_y2", "au_y5"):
+    VARIANTS[_k + "g"] = dict(VARIANTS[_k], tier_col="tier_pit_grow",
+                              label=VARIANTS[_k]["label"].split(" ", 1)[0] + "_g " + VARIANTS[_k]["label"].split(" ", 1)[1]
+                              + "（組はその月末の情報だけで）")
+del _k
+# 並び：(記号, ルール名, 短い説明, 比べる相手)。nm の先頭は au_mpit（au_m を先頭にすると audit_report が動くため）
+LN_ONLY = "au_mpit,au_m,au_mgrow,au_meq,au_w5,au_w5g,au_y1,au_y2,au_y5,au_y1g,au_y2g,au_y5g"
+LN_TIER_ROWS = (("M_pit", "au_mpit", "組を業界の上位だけで（S なし）", "au_m"),
+                ("M_g", "au_mgrow", "組をその月末の情報だけで", "au_m"),
+                ("M_eq", "au_meq", "組の金額を同じに（参考）", "au_m"))
+LN_W5_ROWS = (("W5", "au_w5", "組Sは減益だけでは売らない（いまの一覧の組）", "au_m"),
+              ("W5_g", "au_w5g", "同じ・組はその月末の情報だけで", "au_mgrow"))
+LN_H5_ROWS = (("Y1", "au_y1", "Sの順番を過去12か月の位置で", "au_m"),
+              ("Y2", "au_y2", "Sは過去12か月の中央値以上で買う", "au_m"),
+              ("Y5", "au_y5", "Sを上位25％の月に1.25倍まで買い増す", "au_m"),
+              ("Y1_g", "au_y1g", "Y1・組はその月末の情報だけで", "au_mgrow"),
+              ("Y2_g", "au_y2g", "Y2・組はその月末の情報だけで", "au_mgrow"),
+              ("Y5_g", "au_y5g", "Y5・組はその月末の情報だけで", "au_mgrow"))
 H3_ROWS = (("M", "au_m", "本番（いまの note）"), ("W1", "au_w1", "減益では売らない"), ("W2", "au_w2", "W1＋利回り3％以上なら持つ"),
            ("W3", "au_w3", "W1＋利回り2％以上なら持つ"), ("W4", "au_w4", "利回り3％以上なら持つ＋赤字・無配は売る"),
            ("E4", "au_e4", "売らない（参考）"))
@@ -10925,6 +10955,348 @@ def long_hold_report(gf: pd.DataFrame, cond_cols: list, spans) -> dict:
     if "K4" in res:
         print("    K4 … " + ("見ていない期間で「多少の差」を通った → 9年分の最悪の差（−2.11pt）とあわせて、K4 に替えるかをワタナベさんに諮る"
                             if res["K4"] else "見ていない期間でも通らなかった → K4 は採らない"))
+    return res
+
+
+# ── 2026年12月17日：20年分で note の決まりを確かめる（long_note）。計画は long_note_plan_2026-12-17（結果を見る前に保存）──
+LN_EXPECT = (
+    "0 土台 … M の一度も見ていない期間の清算後の平均は 12〜16％",
+    "1 組 … M_pit − M は平均 −0.2〜−1.0pt で「多少の差」を通らない見込み5割強、印で売った回数は M の1.2〜1.6倍。"
+    "M_g − M は平均 −0.5〜+0.3pt で通る見込み5割、売った回数は M の1.0〜1.3倍。M_eq − M は +0.2〜+1.0pt で「決められない」",
+    "2 組Sの例外 … W5 − M は通る（見込み7割）。W5_g − M_g も通る（見込み5割強）。W5_g は W5 より「持った」回数が多い",
+    "3 利回りの高さ … 組の中で利回りが高い側3分の1の、24か月のうちの大きな減配の割合は、低い側の2倍以上かつ3pt 以上（見込み5割強）。"
+    "候補全体の割合は4〜10％",
+    "4 hold5 … Y1 は通らない（見込み5割強）・Y2 は通らない（6割）・Y5 は通る（6割強）。_g も同じ向き",
+)
+LN_DIAG: dict = {}
+
+
+def _ln_years(sp: str) -> float:
+    a_, b_ = str(sp).split("〜")
+    return max((pd.Timestamp(b_) - pd.Timestamp(a_)).days / 365.25, 0.5)
+
+
+def _ln_cat(x: pd.Series) -> str:
+    """これまでと同じ判定の言葉（long_lab の基準）。"""
+    if x.empty:
+        return "—"
+    w, l, m = float((x > 0).mean()), float((x < 0).mean()), float(x.mean())
+    if w >= 0.85 and m >= 1.0:
+        return "良い"
+    if l >= 0.85:
+        return "悪い"
+    if m >= -0.5 and float(x.min()) >= -1.0 and l < 0.85:
+        return "同じくらい"
+    return "決められない"
+
+
+def _ln_stats(g_: pd.DataFrame) -> dict:
+    yy_ = g_["期間"].map(_ln_years)
+
+    def py(c):
+        return float((g_[c] / yy_).mean()) if c in g_.columns else float("nan")
+    return {"cl": float(g_["清算後年率"].mean()), "mn": float(g_["清算後年率"].min()),
+            "ev": float(g_["評価額年率"].mean()), "dd": float(g_["最大下落"].mean()),
+            "div": float(g_["受取配当"].mean()) if "受取配当" in g_.columns else float("nan"),
+            "emg": py("緊急売り"), "held": py("持った回数"), "n": int(len(g_))}
+
+
+def long_note_yield_diag(panel: pd.DataFrame, spans, horizon: int = 24) -> dict:
+    """3：利回りの高さ別に、そのあと horizon か月のうちに大きな減配（年間配当の実績が前の通期より30％以上減った。無配を含む）・
+    減配（10％以上）が出た割合と、horizon か月後の株価の変化（配当を除く）を数える。新しい決まりは作らない。
+
+    数えるのは M の買い候補に近い集まり（その月末の範囲・8条件・予想の利回り3％以上・減配や業績急変の印がない）の銘柄×月。
+    組の中の順位は、その月末の同じ組（いまの一覧の組）の候補の中で、予想の利回りが高い側から3分の1ずつ（候補が3社未満の組は入れない）。
+    出来事は、その月末より後の開示で「前の通期からの配当の変化」が新しく出て、その値が線を下回ったとき。
+    上場廃止などで途中から数字がない銘柄は、見えた範囲だけで数える（割合を「先まで見えた」で添える）。"""
+    os_, rs_ = spans
+    need = ["date", "code", "yield", "price", "div_chg", "screen_pass_np", "in_uni_live", "tier_audit_ref"]
+    miss = [c for c in need if c not in panel.columns]
+    if miss:
+        print(f"    列が足りないので数えられません：{miss}")
+        return {}
+    extra = [c for c in ("div_cut10", "op_cut20", "tier_pit_grow") if c in panel.columns]
+    p = panel[need + extra].copy()
+    p["date"] = pd.to_datetime(p["date"])
+    p = p.sort_values(["code", "date"]).reset_index(drop=True)
+    y = pd.to_numeric(p["yield"], errors="coerce")
+    emg = pd.Series(False, index=p.index)
+    for c in ("div_cut10", "op_cut20"):
+        if c in p.columns:
+            emg |= pd.to_numeric(p[c], errors="coerce").fillna(0) > 0
+    cand = (p["in_uni_live"].fillna(False).astype(bool) & p["screen_pass_np"].fillna(False).astype(bool)
+            & (y >= 3.0) & ~emg)
+    p["_y"] = y
+    c_ = p[cand]
+    gsz = c_.groupby(["date", "tier_audit_ref"])["_y"].transform("size")
+    rk = c_.groupby(["date", "tier_audit_ref"])["_y"].rank(pct=True, method="average")
+    p["_rk"] = np.nan
+    p.loc[c_.index, "_rk"] = rk.where(gsz >= 3)
+    n = len(p)
+    big = np.full(n, np.nan)
+    cut = np.full(n, np.nan)
+    pchg = np.full(n, np.nan)
+    full = np.zeros(n, dtype=bool)
+    # 月の番号（年×12＋月）で数える。月末の日付が暦の末日でも最後の取引日でも、同じ「先の horizon か月」になる
+    mon = (p["date"].dt.year * 12 + p["date"].dt.month).to_numpy(dtype=np.int64)
+    dch = pd.to_numeric(p["div_chg"], errors="coerce").to_numpy(dtype=float)
+    px = pd.to_numeric(p["price"], errors="coerce").to_numpy(dtype=float)
+    codes = p["code"].astype(str).to_numpy()
+    cand_np = cand.to_numpy()
+    starts = np.r_[0, np.flatnonzero(codes[1:] != codes[:-1]) + 1] if n else np.array([], dtype=int)
+    ends = np.r_[starts[1:], n] if n else np.array([], dtype=int)
+    for s0, e0 in zip(starts, ends):
+        if not cand_np[s0:e0].any():
+            continue
+        mm = mon[s0:e0]
+        for i in range(s0, e0):
+            if not cand_np[i]:
+                continue
+            m2 = mon[i] + horizon
+            j_hi = s0 + int(np.searchsorted(mm, m2, side="right"))       # i より後で、m2 の月までの行
+            fut = dch[i + 1:j_hi]
+            cur = dch[i]
+            new_ = ~np.isnan(fut) & ((fut != cur) if not np.isnan(cur) else True)
+            big[i] = float(bool(np.any(new_ & (fut <= -0.30))))
+            cut[i] = float(bool(np.any(new_ & (fut <= -0.10))))
+            if j_hi - 1 > i and mon[j_hi - 1] == m2:
+                full[i] = True
+                if px[i] > 0 and px[j_hi - 1] > 0:
+                    pchg[i] = px[j_hi - 1] / px[i] - 1.0
+    p["_big"], p["_cut"], p["_pchg"], p["_full"] = big, cut, pchg, full
+
+    oos_lo = min(pd.Timestamp(s.split("〜")[0]) for s in os_) if os_ else None
+    oos_hi = pd.Timestamp(LONG_OOS_END)
+    rec_lo = pd.Timestamp(rs_[-1].split("〜")[0]) if rs_ else None
+    d_last = p["date"].max()
+    rec_hi = d_last - pd.DateOffset(months=horizon) if pd.notna(d_last) else None
+    per = {}
+    if oos_lo is not None:
+        per["一度も見ていない期間"] = (p["date"] >= oos_lo) & (p["date"] <= oos_hi)
+        per["そのうち2011年12月まで（参考）"] = (p["date"] >= oos_lo) & (p["date"] <= pd.Timestamp("2011-12-31"))
+    if rec_lo is not None and rec_hi is not None and rec_hi > rec_lo:
+        per["最近（参考）"] = (p["date"] >= rec_lo) & (p["date"] <= rec_hi)
+    candm = cand.to_numpy()
+
+    def summ(m_):
+        m_ = np.asarray(m_, dtype=bool) & candm
+        k_ = int(m_.sum())
+        if k_ == 0:
+            return None
+        sub = p.loc[m_]
+        return {"n": k_, "co": int(sub["code"].nunique()),
+                "big": float(np.nanmean(sub["_big"])) * 100, "cut": float(np.nanmean(sub["_cut"])) * 100,
+                "co_big": int(sub.loc[sub["_big"] == 1, "code"].nunique()),
+                "pchg": float(np.nanmedian(sub["_pchg"])) * 100 if sub["_pchg"].notna().any() else float("nan"),
+                "full": float(sub["_full"].mean()) * 100}
+
+    out = {}
+    print(f"    数える集まり … M の買い候補に近い銘柄×月（範囲・8条件・予想の利回り3％以上・印なし）。先の{horizon}か月の開示を見る")
+    print(f"    {'集まり':<22}{'銘柄×月':>8}{'社数':>6}{'大きな減配':>10}{'減配10％以上':>12}{'大きな減配の社数':>14}{'株価の変化（中央）':>16}{'先まで見えた':>12}")
+    for pn_, pm_ in per.items():
+        print(f"    〈{pn_}〉")
+        rows_ = [("組の中で利回りが高い側1/3", pm_ & (p["_rk"] > 2 / 3)), ("組の中で真ん中1/3", pm_ & (p["_rk"] > 1 / 3) & (p["_rk"] <= 2 / 3)),
+                 ("組の中で利回りが低い側1/3", pm_ & (p["_rk"] <= 1 / 3)),
+                 ("利回り3〜4％", pm_ & (p["_y"] < 4)), ("利回り4〜5％", pm_ & (p["_y"] >= 4) & (p["_y"] < 5)),
+                 ("利回り5〜6％", pm_ & (p["_y"] >= 5) & (p["_y"] < 6)), ("利回り6％以上", pm_ & (p["_y"] >= 6)),
+                 ("組S（いまの一覧）", pm_ & (p["tier_audit_ref"] == "S")), ("組A（いまの一覧）", pm_ & (p["tier_audit_ref"] == "A")),
+                 ("組B（いまの一覧）", pm_ & (p["tier_audit_ref"] == "B"))]
+        if "tier_pit_grow" in p.columns:
+            rows_ += [("組S（その月末の情報）", pm_ & (p["tier_pit_grow"] == "S")), ("組A（その月末の情報）", pm_ & (p["tier_pit_grow"] == "A")),
+                      ("組B（その月末の情報）", pm_ & (p["tier_pit_grow"] == "B"))]
+        rows_ += [("候補全体", pm_)]
+        out[pn_] = {}
+        for nm_, mk_ in rows_:
+            s_ = summ(mk_.to_numpy() if hasattr(mk_, "to_numpy") else mk_)
+            out[pn_][nm_] = s_
+            if s_ is None:
+                print(f"      {nm_:<22}… なし")
+                continue
+            pc_ = f"{s_['pchg']:>+15.1f}％" if s_['pchg'] == s_['pchg'] else f"{'—':>16}"
+            print(f"      {nm_:<22}{s_['n']:>8,}{s_['co']:>6}{s_['big']:>9.1f}％{s_['cut']:>11.1f}％{s_['co_big']:>13}社"
+                  f"{pc_}{s_['full']:>11.0f}％")
+    # 判定（先に決めたこと）：一度も見ていない期間で、高い側1/3 の大きな減配の割合が、低い側1/3 の2倍以上かつ3pt 以上
+    res = {"verdict": "数えられない"}
+    o_ = out.get("一度も見ていない期間", {})
+    hi_, lo_ = o_.get("組の中で利回りが高い側1/3"), o_.get("組の中で利回りが低い側1/3")
+    if hi_ and lo_:
+        if min(hi_["co"], lo_["co"]) < 30 or min(hi_["n"], lo_["n"]) < 300:
+            res["verdict"] = "数が少なく決められない"
+        else:
+            diff_ = hi_["big"] - lo_["big"]
+            ratio_ = hi_["big"] / lo_["big"] if lo_["big"] > 0 else float("inf")
+            res.update({"diff": diff_, "ratio": ratio_})
+            res["verdict"] = "注意書きを足す" if (ratio_ >= 2.0 and diff_ >= 3.0) else "そのまま"
+        print(f"    判定 … 高い側1/3 {hi_['big']:.1f}％・低い側1/3 {lo_['big']:.1f}％"
+              + (f"（差 {res['diff']:+.1f}pt・{res['ratio']:.1f}倍）" if "diff" in res else "") + f" → {res['verdict']}")
+    res["table"] = out
+    LN_DIAG.update(res)
+    try:
+        flat_ = [{"期間": k1, "集まり": k2, **(v2 or {})} for k1, v1 in out.items() for k2, v2 in v1.items()]
+        pd.DataFrame(flat_).to_csv(OUTDIR / "long_note_yield_diag.csv", index=False, encoding="utf-8-sig")
+    except Exception as e_:
+        log.warning("3 の明細を書き出せませんでした: %s", e_)
+    return res
+
+
+def long_note_report(gf: pd.DataFrame, cond_cols: list, spans, panel: pd.DataFrame) -> dict:
+    """20年分で note の決まり（M）を確かめる（2026年12月17日。計画は long_note_plan_2026-12-17）。
+    判定は一度も見ていない期間（〜2018年7月）の窓だけ。最近は通しの1つ（参考・9年分との突き合わせ）。"""
+    os_, rs_ = spans
+    print("\n【20年分で note の決まりを確かめる】（基準は結果を見る前に決めたもの。計画は long_note_plan_2026-12-17）")
+    print("  判定は、一度も見ていない期間（〜2018年7月）の窓だけで出す。最近の通しは参考（9年分の結果との突き合わせ）")
+    print("  多少の差 … 比べる相手と比べて、平均の差 −0.3pt 以上・いちばん悪い差 −2.0pt 以上・評価額の平均の差 −0.3pt 以上")
+    print("  _g の形 … 組をその月末に分かる情報だけで作る（業界の上位〈その月末の時価総額〉×増配の実績〈直近3回の比べで2回以上増配・減配なし〉）")
+    print("  予想（結果を見る前）")
+    for e_ in LN_EXPECT:
+        print("    " + e_)
+    res = {}
+    g_o = gf[gf["期間"].isin(os_)]
+    g_r = gf[gf["期間"].isin(rs_)]
+    if g_o.empty:
+        print("  一度も見ていない期間の結果がありません")
+        return res
+    pl = g_o.pivot_table(index=cond_cols, columns="ルール", values="清算後年率")
+    pm = g_o.pivot_table(index=cond_cols, columns="ルール", values="評価額年率")
+    pr = g_r.pivot_table(index=cond_cols, columns="ルール", values="清算後年率") if not g_r.empty else pd.DataFrame()
+    print(f"\n  窓 … 一度も見ていない期間 {len(os_)}（{os_[0] if os_ else '—'} ほか）・最近の通し {len(rs_)}（{rs_[-1] if rs_ else '—'}）。"
+          f"条件 … 一度も見ていない期間 {g_o[cond_cols].drop_duplicates().shape[0]}")
+
+    def stat_line(k_, n_, sh_):
+        L_ = VARIANTS[n_]["label"]
+        g_ = g_o[g_o["ルール"] == L_]
+        if g_.empty:
+            print(f"    {(k_ + ' ' + sh_):<34}… 結果なし")
+            return None
+        s_ = _ln_stats(g_)
+        gr_ = g_r[g_r["ルール"] == L_]
+        rr_ = f"{gr_['清算後年率'].mean():>7.1f}％" if not gr_.empty else "      —"
+        print(f"    {(k_ + ' ' + sh_):<34}{s_['cl']:>7.1f}％{s_['mn']:>7.1f}％{s_['ev']:>7.1f}％{s_['dd']:>8.1f}％{s_['div']:>8.2f}％"
+              f"{s_['emg']:>9.2f}回{s_['held']:>8.2f}回{rr_}")
+        return s_
+
+    def pair(k_, n_, b_):
+        La, Lb = VARIANTS[n_]["label"], VARIANTS[b_]["label"]
+        if La not in pl.columns or Lb not in pl.columns:
+            print(f"    {k_} … 結果なし")
+            return None
+        d_ = (pl[La] - pl[Lb]).dropna()
+        dm_ = (pm[La] - pm[Lb]).dropna()
+        j_, jm_ = _ln_cat(d_), _ln_cat(dm_)
+        jj = j_ if j_ == jm_ else f"決められない（清算後「{j_}」・評価額「{jm_}」）"
+        ok_ = hold2_pass(d_, dm_)
+        rr_ = ""
+        if not pr.empty and La in pr.columns and Lb in pr.columns:
+            dr_ = (pr[La] - pr[Lb]).dropna()
+            rr_ = f"{dr_.mean():>+8.2f}" if len(dr_) else ""
+        bk_ = [k for k, v in (("M", "au_m"), ("M_g", "au_mgrow")) if v == b_]
+        print(f"    {(k_ + ' − ' + (bk_[0] if bk_ else b_)):<14}{d_.mean():>+8.2f}{d_.min():>+9.2f}{dm_.mean():>+10.2f}"
+              f"{float((d_ > 0).mean()) * 100:>7.0f}％{rr_:>9}  {jj}・{'通る' if ok_ else '通らない'}")
+        return {"ok": ok_, "cat": jj, "mean": float(d_.mean()), "min": float(d_.min()), "ev": float(dm_.mean()), "n": int(len(d_))}
+
+    hdr = (f"    {'形':<34}{'清算後':>8}{'最悪':>8}{'評価額':>8}{'最大下落':>9}{'受取配当':>9}{'印で売った/年':>11}{'持った/年':>9}"
+           f"{'最近の通し':>9}")
+    hdr2 = f"    {'比べ':<14}{'平均の差':>8}{'最悪の差':>9}{'評価額の差':>10}{'上回った':>8}{'最近の差':>9}  判定（参考）・多少の差"
+
+    # ── 0. 土台 ──
+    print("\n  ■ 0. 土台：note の決まり（M）と、組をその月末の情報だけで作った形（M_g）")
+    print(hdr)
+    s_m = stat_line("M", "au_m", "note の決まり（組はいまの一覧）")
+    s_g = stat_line("M_g", "au_mgrow", "組をその月末の情報だけで")
+    try:
+        po_ = panel[(pd.to_datetime(panel["date"]) <= pd.Timestamp(LONG_OOS_END))]
+        if os_:
+            po_ = po_[pd.to_datetime(po_["date"]) >= min(pd.Timestamp(s.split("〜")[0]) for s in os_)]
+        y_ = pd.to_numeric(po_["yield"], errors="coerce")
+        cm_ = po_["in_uni_live"].fillna(False).astype(bool) & po_["screen_pass_np"].fillna(False).astype(bool) & (y_ >= 3.0)
+        pc_ = po_[cm_]
+        nmon_ = max(pc_["date"].nunique(), 1)
+        line_ = []
+        for col_, nm_ in (("tier_audit_ref", "いまの一覧"), ("tier_pit_grow", "その月末の情報"), ("tier_live_np", "業界の上位だけ")):
+            if col_ in pc_.columns:
+                vc_ = pc_[col_].value_counts()
+                line_.append(f"{nm_} S {vc_.get('S', 0) / nmon_:.1f}・A {vc_.get('A', 0) / nmon_:.1f}・B {vc_.get('B', 0) / nmon_:.1f}")
+        print("    候補の組の数（一度も見ていない期間・1か月あたり） … " + " ／ ".join(line_))
+    except Exception as e_:
+        log.warning("候補の組の数を出せませんでした: %s", e_)
+
+    # ── 1. 組 ──
+    print("\n  ■ 1. 組（ランク）の考え方：組の分け方と金額を変えた形と、M を比べる")
+    print(hdr)
+    st_ = {"M": s_m}
+    for k_, n_, sh_, b_ in LN_TIER_ROWS:
+        st_[k_] = stat_line(k_, n_, sh_)
+    print(hdr2)
+    r1 = {}
+    for k_, n_, sh_, b_ in LN_TIER_ROWS:
+        r1[k_] = pair(k_, n_, b_)
+    ratio_ = {}
+    for k_ in ("M_pit", "M_g"):
+        if st_.get(k_) and s_m and s_m["emg"] and s_m["emg"] > 0:
+            ratio_[k_] = st_[k_]["emg"] / s_m["emg"]
+    if ratio_:
+        print("    印で売った回数（M との比） … " + "・".join(f"{k} {v:.2f}倍" for k, v in ratio_.items()))
+    res["tier"] = {"pairs": r1, "ratio": ratio_}
+
+    # ── 2. 組Sの減益の例外 ──
+    print("\n  ■ 2. 組Sの減益の例外（W5）")
+    print(hdr)
+    for k_, n_, sh_, b_ in LN_W5_ROWS:
+        stat_line(k_, n_, sh_)
+    print(hdr2)
+    r2 = {k_: pair(k_, n_, b_) for k_, n_, sh_, b_ in LN_W5_ROWS}
+    res["w5"] = r2
+
+    # ── 3. 利回りの高さ別の減配 ──
+    print("\n  ■ 3. 利回りの考え方：組の中で利回りが高い株ほど、そのあと減配しやすいか（数えるだけ。新しい決まりは作らない）")
+    try:
+        res["diag"] = long_note_yield_diag(panel, spans)
+    except Exception as e_:
+        log.exception("3 を数えられませんでした: %s", e_)
+        res["diag"] = {"verdict": "数えられない"}
+
+    # ── 4. hold5 ──
+    print("\n  ■ 4. hold5：組Sの利回りの過去比で、順番・待つ・買い増す")
+    print(hdr)
+    for k_, n_, sh_, b_ in LN_H5_ROWS:
+        stat_line(k_, n_, sh_)
+    print(hdr2)
+    r4 = {k_: pair(k_, n_, b_) for k_, n_, sh_, b_ in LN_H5_ROWS}
+    res["h5"] = r4
+
+    # ── 使い方（先に決めたこと）──
+    print("\n  使い方（先に決めたこと）")
+    rt_ = max(ratio_.values()) if ratio_ else float("nan")
+    if ratio_:
+        print("    1 組 … " + (f"後出しなしの組では、印で売った回数が M の{rt_:.2f}倍（1.3倍以上）→ 「組Sは減配しにくい」の一部は後出し。"
+                                 "note に、検証で組Sの安全さを示したと読める書き方があれば弱める（組は会社の方針と業界での位置で選ぶ、という書き方にする）"
+                                 if rt_ >= 1.3 else f"後出しなしの組でも、印で売った回数は M の{rt_:.2f}倍（1.3倍未満）→ note はそのまま"))
+    for k_ in ("M_pit", "M_g"):
+        if r1.get(k_):
+            print(f"      {k_} … " + ("「多少の差」を通った → 組の分け方を後出しなしにしても、成績は大きくは変わらない" if r1[k_]["ok"]
+                                    else "「多少の差」を通らなかった → 組の順番が成績に効いて見える分の一部は後出し（記録だけ。note は変えない）"))
+    if r1.get("M_eq"):
+        print(f"      M_eq … 参考（{r1['M_eq']['cat']}）。どの結果でも、発売前に note の金額の決まりは変えない。ワタナベさん自身の金額の寄せ方の参考")
+    if r2.get("W5") and r2.get("W5_g"):
+        both_ = r2["W5"]["ok"] and r2["W5_g"]["ok"]
+        print("    2 組Sの例外 … " + ("W5・W5_g とも「多少の差」を通った → note の例外はそのまま" if both_
+                                     else "どちらかが「多少の差」を通らなかった → note から例外を外す案を出す（決めるのはワタナベさん。発売前）"))
+    elif r2.get("W5") or r2.get("W5_g"):
+        print("    2 組Sの例外 … 片方の結果しかない → 決められない（もう一度回す）")
+    print("    3 利回りの高さ … " + {"注意書きを足す": "高い側で大きな減配がはっきり多い → note に「組の中でも利回りが特に高い会社は、減配の前ぶれのことがある」注意書きを足す（順番の決まりは変えない）",
+                                    "そのまま": "はっきりした差はない → note はそのまま"}.get(res["diag"].get("verdict"), res["diag"].get("verdict", "—")))
+    for k_, kg_ in (("Y1", "Y1_g"), ("Y2", "Y2_g"), ("Y5", "Y5_g")):
+        a_, b_ = r4.get(k_), r4.get(kg_)
+        if not (a_ and b_):
+            print(f"    4 {k_} … 結果がそろっていない → 決められない")
+            continue
+        both_ = a_["ok"] and b_["ok"]
+        msg_ = {"Y1": ("組Sの順番を過去比にしても、20年分では大きくは悪くならない", "組Sの順番は今のまま（予想の利回りの高い順）"),
+                "Y2": ("組Sを待つ形は、20年分では大きな差がなかった（9年分の負けは期間しだい）", "組Sは待たない方がよい（9年分と同じ）"),
+                "Y5": ("持っている組Sを過去比で安いときに買い増しても、20年分でも大きくは悪くならない（9年分と同じ）",
+                       "持っている組Sの買い増しは、20年分では成績を削った → ワタナベさん自身もやめる方がよい")}[k_]
+        print(f"    4 {k_} … " + ("両方とも通った → " + msg_[0] if both_ else "どちらかが通らなかった → " + msg_[1]) + "。note は変えない")
+    globals()["LN_RESULT"] = res
     return res
 
 
@@ -20489,6 +20861,21 @@ def main() -> int:
         args.audit_fix, args.liq_metric, args.grid = True, True, True
         args.only = "au_y1,au_m,au_y2,au_y3,au_y4,au_y5"
         log.info("組 S の利回りの過去比で順番・待つ・買い増しを変える形の確かめ：予想配当は本番 v5.2 の選び方。比べるルール %s", args.only)
+    args.long_note = False
+    if (args.only or "").strip() == "long_note":
+        # 2026年12月17日：20年分で note の決まり（M）を確かめる。組の後出し・組Sの減益の例外・利回りの高さ別の減配・hold5。
+        #   計画は long_note_plan_2026-12-17（結果を見る前に保存）。データ・約定・配当・税は M と同じ（audit_fix の作り方）
+        globals()["FORECAST_V52"] = True
+        args.long_note = True
+        args.audit_fix, args.liq_metric, args.grid = True, True, True
+        args.only = LN_ONLY
+        args.universe = "prime"
+        args.years = 20
+        LONG_MODE = True
+        CACHE = LONG_CACHE
+        PIT_FROM = LONG_PIT_FROM
+        COMPUTE_START_LIMIT_MIN = min(COMPUTE_START_LIMIT_MIN, LONG_COMPUTE_START_MIN)
+        log.info("20年分で note の決まりを確かめる：予想配当は本番 v5.2 の選び方。比べるルール %s", args.only)
     args.cost_gate = False
     if (args.only or "").strip() == "cost_gate":
         # 2026年12月7日：持ち株の買い増しを、自分の取得単価で絞る。計画は cost_gate_plan_2026-12-07
@@ -20566,7 +20953,8 @@ def main() -> int:
                          or getattr(args, "long_rev2", False) or getattr(args, "long_mg1", False) or getattr(args, "long_c8live", False)
                          or getattr(args, "long_hold", False) or getattr(args, "long_regime", False)
                          or getattr(args, "long_yexit", False) or getattr(args, "long_trade", False)
-                         or getattr(args, "long_yregime", False) or getattr(args, "long_swing", False))
+                         or getattr(args, "long_yregime", False) or getattr(args, "long_swing", False)
+                         or getattr(args, "long_note", False))
     args.long_name = ("long_test" if args.long_test else "long_lab" if args.long_lab
                       else "long_lab2" if args.long_lab2 else "long_lab3" if args.long_lab3
                       else "long_lab4" if args.long_lab4 else "long_lab5" if args.long_lab5
@@ -20575,7 +20963,7 @@ def main() -> int:
                       else "long_lab10" if args.long_lab10 else "long_lab11" if args.long_lab11
                       else "long_lab12" if args.long_lab12 else "long_lab13" if args.long_lab13
                       else "long_lab14" if args.long_lab14 else "long_lab15" if args.long_lab15
-                      else "long_lab16" if args.long_lab16 else "long_lab17" if args.long_lab17 else "long_lab18" if args.long_lab18 else "long_lab19" if args.long_lab19 else "long_lab20" if args.long_lab20 else "long_lab21" if args.long_lab21 else "long_lab22" if args.long_lab22 else "long_lab23" if args.long_lab23 else "long_lab24" if args.long_lab24 else "long_lab25" if args.long_lab25 else "long_rev2" if getattr(args, "long_rev2", False) else "long_mg1" if getattr(args, "long_mg1", False) else "long_c8live" if getattr(args, "long_c8live", False) else "long_hold" if getattr(args, "long_hold", False) else "long_regime" if getattr(args, "long_regime", False) else "long_yexit" if getattr(args, "long_yexit", False) else "long_trade" if getattr(args, "long_trade", False) else "long_yregime" if getattr(args, "long_yregime", False) else "long_swing" if getattr(args, "long_swing", False) else "")
+                      else "long_lab16" if args.long_lab16 else "long_lab17" if args.long_lab17 else "long_lab18" if args.long_lab18 else "long_lab19" if args.long_lab19 else "long_lab20" if args.long_lab20 else "long_lab21" if args.long_lab21 else "long_lab22" if args.long_lab22 else "long_lab23" if args.long_lab23 else "long_lab24" if args.long_lab24 else "long_lab25" if args.long_lab25 else "long_rev2" if getattr(args, "long_rev2", False) else "long_mg1" if getattr(args, "long_mg1", False) else "long_c8live" if getattr(args, "long_c8live", False) else "long_hold" if getattr(args, "long_hold", False) else "long_regime" if getattr(args, "long_regime", False) else "long_yexit" if getattr(args, "long_yexit", False) else "long_trade" if getattr(args, "long_trade", False) else "long_yregime" if getattr(args, "long_yregime", False) else "long_swing" if getattr(args, "long_swing", False) else "long_note" if getattr(args, "long_note", False) else "")
 
     OUTDIR.mkdir(parents=True, exist_ok=True)
 
@@ -22435,6 +22823,10 @@ def main() -> int:
         _long_spans, _long_m0, _long_cov = ([], []), None, None
         if getattr(args, "long_any", False):
             _long_m0, _ow, _rw, _long_cov = long_windows(panel, wl)
+            if getattr(args, "long_note", False):
+                # 2026年12月17日（long_note）：判定は一度も見ていない期間だけ。最近は通しの1つだけ（9年分との突き合わせ用）。
+                #   回す時間を減らすため（ルール12 × 条件32）。計画 long_note_plan_2026-12-17
+                _rw = _rw[-1:]
             wins = _ow + _rw
             _long_spans = ([f"{a.date()}〜{b.date()}" for a, b in _ow], [f"{a.date()}〜{b.date()}" for a, b in _rw])
             log.info("長い期間の検証：一度も見ていない期間の窓 %d（始まり %s）・最近の窓 %d",
@@ -24689,6 +25081,12 @@ def main() -> int:
                 long_regime_report(gf, cond_cols, _long_spans, panels[lbs_[0]], args)
             except Exception as e_:
                 log.exception("横ばいの年だけ回転を上げる形の比べを出せませんでした: %s", e_)
+
+        if getattr(args, "long_note", False) and nm and nm[0] == "au_mpit":
+            try:
+                long_note_report(gf, cond_cols, _long_spans, panels[lbs_[0]])
+            except Exception as e_:
+                log.exception("20年分で note の決まりを確かめた結果を出せませんでした: %s", e_)
 
         if getattr(args, "long_hold", False) and nm and nm[0] == "st_base":
             try:

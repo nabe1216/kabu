@@ -12,9 +12,13 @@ name: cache-keepalive
 # 2026年12月5日：h-track（ヘムの並走記録）のキャッシュ（h-track-cache-v1-）も読み込むようにした。h-track は週1回（土曜）しか動かず、
 #   予定の時刻から数時間遅れて動くことがあるため、11月28日に「最後に使ってから7日」をわずかに過ぎてキャッシュが消え、記録が止まった。
 #   月曜にも読み込めば、どちらの間も7日より短くなる。
+# 2026年12月17日：20年分のキャッシュが11月30日ごろに消えていた（11月23日の見回りの次が11月30日で、予定より遅れて動き、
+#   「最後に使ってから7日」を過ぎた）。週1回では間が7日ちょうどで余裕がないので、月曜と木曜の週2回にした（間は3〜4日）。
+#   あわせて、20年分を残しておく約束の間（.github/long_cache_expected があるあいだ）に20年分が見つからなければ、
+#   この見回りを「失敗」にして、GitHub からのお知らせ（メール）で気づけるようにした。
 on:
   schedule:
-    - cron: "17 3 * * 1"      # 毎週月曜 12:17（日本時間）
+    - cron: "17 3 * * 1,4"    # 毎週月曜と木曜 12:17（日本時間）。予定より数時間遅れて動くことがある
   workflow_dispatch:
 
 permissions:
@@ -26,6 +30,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # 「20年分を残しておく約束」の印（.github/long_cache_expected）があるかを見るためだけに、その1つを取り出す
+      - name: 約束の印を取り出す
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            .github/long_cache_expected
+          sparse-checkout-cone-mode: false
+
       - name: キャッシュを読み込む（使ったことにして、7日で消えないようにする）
         id: cache
         uses: actions/cache/restore@v4
@@ -75,7 +87,7 @@ jobs:
             echo "::warning::キャッシュが見つかりませんでした。次の yield-backtest で取り直しになります。"
           fi
           if [ -f data/yield_backtest_long.pkl ]; then
-            echo "20年分も読み込めました: $(du -h data/yield_backtest_long.pkl | cut -f1)（プレミアムを解約する前に long-cleanup で消してください）"
+            echo "20年分も読み込めました: $(du -h data/yield_backtest_long.pkl | cut -f1)（${{ steps.longcache.outputs.cache-matched-key }}）"
           fi
           if [ -f data/wide_cache.pkl ]; then
             echo "h-track のキャッシュも読み込めました: $(du -h data/wide_cache.pkl | cut -f1)（${{ steps.htcache.outputs.cache-matched-key }}）"
@@ -97,3 +109,20 @@ jobs:
             gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/caches/${id}" && n=$((n+1))
           done
           echo "古い控えを ${n} 個消しました。"
+
+      # 20年分を残しておく約束の間（.github/long_cache_expected がリポジトリにあるあいだ）は、見つからなければ失敗にする。
+      #   失敗にすると GitHub からお知らせが届くので、消えたことにすぐ気づける（警告だけでは気づけなかった。2026年11月30日）。
+      #   20年分を手放すと決めたら、long-cleanup のあとに .github/long_cache_expected を消す
+      - name: 20年分が残っているか確かめる（残しておく約束の間だけ）
+        if: always()
+        run: |
+          if [ ! -f .github/long_cache_expected ]; then
+            echo "20年分を残しておく約束はありません（.github/long_cache_expected がない）。確かめは省きます。"
+            exit 0
+          fi
+          if [ -f data/yield_backtest_long.pkl ]; then
+            echo "20年分は残っています。"
+          else
+            echo "::error::20年分のキャッシュ（yield-backtest-long-v1-）が見つかりません。消えた可能性があります。Claude に知らせてください。"
+            exit 1
+          fi
