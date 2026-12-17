@@ -162,6 +162,29 @@ STMT_KEEP = frozenset({
     # 2026年12月6日：総資産（note の条件④）
     "TA", "TotalAssets",
 })
+# 2026年12月17日夜（long_note・GPT 61通目「元の項目を残す」）：20年分を取るとき、財務と配当金情報の届いた行を、
+#   項目を削らずに圧縮して残す（store["raw_z"]）。計算は今までどおり削った形（STMT_KEEP・LAB14_DIV_FIELDS）を使う。
+#   あとで計算を直すときに、プランを上げ直さずに済むように。株価は、調整後の値と調整係数（AdjFactor）から元の値に戻せるので残さない
+RAW_Z: dict = {"stmts": {}, "divs": {}}
+
+
+def _raw_z_put(kind: str, code: str, rows) -> None:
+    """長い期間の検証で取った元の行を、圧縮して控える（save_store で store["raw_z"] に移す）。"""
+    if not LONG_MODE or not rows:
+        return
+    try:
+        RAW_Z.setdefault(kind, {})[str(code)] = zlib.compress(
+            json.dumps(list(rows), ensure_ascii=False, default=str).encode("utf-8"), 6)
+    except Exception as e_:                       # 控えが作れなくても、取得そのものは止めない
+        log.warning("元の行の控えを作れませんでした（%s %s：%s）", kind, code, e_)
+
+
+def raw_z_get(store: dict, kind: str, code: str) -> list:
+    """控えた元の行を戻す。なければ空。"""
+    b_ = ((store.get("raw_z") or {}).get(kind) or {}).get(str(code))
+    return json.loads(zlib.decompress(b_).decode("utf-8")) if b_ else []
+
+
 LUCK_N_ALL = 20                  # 20回目：でたらめ（候補の中）を、期間ごとに何回回すか
 LUCK_N_TIER = 10                 # 20回目：でたらめ（Tier内）を、期間ごとに何回回すか
 ETF_YIELD_OK = (0.5, 8.0)        # 1年の分配金利回り（％）の中央値がこの外なら、口数の基準が株価と合っていないとみて使わない
@@ -2527,10 +2550,12 @@ for _k in ("au_y1", "au_y2", "au_y5"):
                               + "（組はその月末の情報だけで）")
 del _k
 # 並び：(記号, ルール名, 短い説明, 比べる相手)。nm の先頭は au_mpit（au_m を先頭にすると audit_report が動くため）
-LN_ONLY = "au_mpit,au_m,au_mgrow,au_meq,au_w5,au_w5g,au_y1,au_y2,au_y5,au_y1g,au_y2g,au_y5g"
+LN_ONLY = "au_mpit,au_m,au_mgrow,au_meq,au_w5,au_w5g,au_v2"   # 2026年12月17日夜：A4（hold5 の Y1・Y2・Y5 と _g）は GPT 61通目を受けて外した（計画の追記2）
 LN_TIER_ROWS = (("M_pit", "au_mpit", "組を業界の上位だけで（S なし）", "au_m"),
                 ("M_g", "au_mgrow", "組をその月末の情報だけで", "au_m"),
                 ("M_eq", "au_meq", "組の金額を同じに（参考）", "au_m"))
+# 2026年12月17日夜（B1・結果を見る前に足した）：読者向けの「配当の予想が未定は見送る」（仕様 v2 の V2。9年分では通った）
+LN_V2_ROWS = (("V2", "au_v2", "読者向け：配当の予想が未定は見送る", "au_m"),)
 LN_W5_ROWS = (("W5", "au_w5", "組Sは減益だけでは売らない（いまの一覧の組）", "au_m"),
               ("W5_g", "au_w5g", "同じ・組はその月末の情報だけで", "au_mgrow"))
 LN_H5_ROWS = (("Y1", "au_y1", "Sの順番を過去12か月の位置で", "au_m"),
@@ -3444,6 +3469,13 @@ def save_store(store: dict, note: str = "") -> None:
     """取得したデータを保存する。書いている途中で止められても壊れないよう、
     別名に書いてから置き換える。"""
     OUTDIR.mkdir(parents=True, exist_ok=True)
+    if any(RAW_Z.values()):
+        # 2026年12月17日夜：取ったばかりの元の行の控えを、保存するデータに移す
+        _rz = store.setdefault("raw_z", {})
+        for _k, _v in RAW_Z.items():
+            if _v:
+                _rz.setdefault(_k, {}).update(_v)
+                _v.clear()
     tmp = CACHE.with_suffix(".tmp")
     pd.to_pickle(store, tmp)
     os.replace(tmp, CACHE)
@@ -3466,6 +3498,7 @@ def _fetch_one(jq: JQ, code: str) -> tuple[list | None, list | None]:
         st = []                   # 契約に含まれない。財務なしとして扱う
     # それ以外の失敗は例外のまま返す。財務だけ欠けた銘柄を混ぜず、次の実行で取り直す
     if LONG_MODE:
+        _raw_z_put("stmts", code, st)
         q, st = compact_quotes(q), prune_stmts(st)
     return q, st
 
@@ -10967,8 +11000,210 @@ LN_EXPECT = (
     "3 利回りの高さ … 組の中で利回りが高い側3分の1の、24か月のうちの大きな減配の割合は、低い側の2倍以上かつ3pt 以上（見込み5割強）。"
     "候補全体の割合は4〜10％",
     "4 hold5 … Y1 は通らない（見込み5割強）・Y2 は通らない（6割）・Y5 は通る（6割強）。_g も同じ向き",
+    "B1 予想が未定は見送る … V2 − M は通る（見込み6割）。暴落のあとに未定の会社が増えても、ほかの候補で埋まる",
+    "B2 8条件の効き目 … 8条件で落ちた株の大きな減配の割合は、通った株の1.5倍以上・2pt 以上高い（見込み7割）",
+    "B3 記念・特別配当 … 前の期に記念・特別配当があった出来事は1割未満で、1年あたり1件未満（見込み6割）→ 注意書き",
 )
 LN_DIAG: dict = {}
+
+
+def long_note_fetch(store: dict, key: str) -> int:
+    """2026年12月17日（long_note）：20年分の株価・財務・その時点の一覧を取ったあとの、残りの取得（取引カレンダー・配当金情報）。
+    配当金情報（プレミアムだけ。2013年2月から）を全銘柄分取る。記念・特別配当がなくなった年の「見かけの減配」を数えるため。
+    取った分は20年分のキャッシュに残す（lab14 と同じ形＋届いた行の控え）。プランを下げる前に取り終える（下げたあとは取れない）。
+    取り終えたら note_divs_complete を立て、点検表を出して止まる（計算はしない）。返す値 … 終了コード"""
+    if not store.get("calendar_raw"):
+        # 2026年12月17日夜（GPT 61通目）：取引カレンダーも、取れる範囲（2008年5月〜来年の末）を1回で取って残す。
+        #   計算は今までどおり株価のある日を営業日として使う（控えとして持つだけ）。取れなくても止めない
+        try:
+            time.sleep(API_SLEEP)
+            store["calendar_raw"] = JQ(key).get("/v2/markets/calendar",
+                                                {"from": "2008-05-01", "to": f"{date.today().year + 1}-12-31"})
+            log.info("long_note：取引カレンダーを取りました（%d日）", len(store["calendar_raw"]))
+        except Exception as e_:
+            log.warning("long_note：取引カレンダーを取れませんでした（%s）。株価のある日を営業日として使います", e_)
+    _codes_nd = sorted({u["code"] for u in store["universe"]} | set((store.get("x_quotes") or {}).keys()))
+    _dc_nd = store.setdefault("lab14_divs", {})
+    _miss_nd = [c_ for c_ in _codes_nd if c_ not in _dc_nd]
+    log.info("long_note：配当金情報 … 全%d銘柄のうち、まだ取っていない %d銘柄を取ります", len(_codes_nd), len(_miss_nd))
+    _note_nd = None
+    for i0_ in range(0, len(_miss_nd), 200):
+        _note_nd, _nf_ = lab16_fetch_divs(_miss_nd[i0_:i0_ + 200], _dc_nd, key)
+        save_store(store, f"long_note：配当金情報を保存しました（{min(i0_ + 200, len(_miss_nd))}/{len(_miss_nd)}）")
+        if _note_nd:
+            break
+        if _elapsed_min() > LONG_STOP_MIN:
+            print("\n■ まだ終わっていません（配当金情報を取っている途中です）")
+            print(f"　 取った分は保存しました（開始から{_elapsed_min():.0f}分）。同じ設定のまま、もう一度「Run workflow」を押してください。")
+            return EXIT_UNFINISHED
+    if _note_nd:
+        print(f"\n■ 止めました：{_note_nd}")
+        print("　 プレミアムに切り替わっているかを確かめてから、同じ設定でもう一度押してください。")
+        return 1
+    _left_nd = [c_ for c_ in _codes_nd if c_ not in _dc_nd]
+    if _left_nd:
+        # 通信の失敗などで取れなかった銘柄が残ったら、次の実行で取り直す（5％以下なら、取れた分で進めてよい）
+        if len(_left_nd) > 0.05 * max(len(_codes_nd), 1):
+            print(f"\n■ まだ終わっていません（配当金情報が取れなかった銘柄が {len(_left_nd)} あります）")
+            print("　 同じ設定のまま、もう一度「Run workflow」を押してください。取れなかった分だけ取り直します。")
+            return EXIT_UNFINISHED
+        log.warning("long_note：配当金情報が取れなかった銘柄 %d（全体の%.1f％）。取れた分で進めます",
+                    len(_left_nd), 100.0 * len(_left_nd) / max(len(_codes_nd), 1))
+    store["note_divs_complete"] = True
+    _au_nd = long_fetch_audit(store)
+    save_store(store, "long_note：配当金情報を取り終えました")
+    log.info("long_note：配当金情報を取り終えました（%d銘柄）", len(_dc_nd))
+    # 2026年12月17日夜（GPT 61通目）：取る実行と計算する実行を分ける。取り終えたらここで止め、計算はプランを下げてから
+    #   long_note:cache で回す（取る実行では、検証の結果を1つも出さない。計画の追記2を結果より前に固めるため）
+    print("\n■ データを取り終えました（ここで止めます。検証の結果はまだ出していません）")
+    if _au_nd.get("problems"):
+        print("　 点検で気になる点があります：" + "／".join(_au_nd["problems"]))
+        print("　 プランを下げる前に、この画面の Summary を Claude に見せてください。")
+    else:
+        print("　 J-Quants のプランを下げてかまいません。計算は、比較するルールを long_note:cache にして押します。")
+    return 0
+
+
+def long_fetch_audit(store: dict) -> dict:
+    """2026年12月17日夜（long_note・GPT 61通目「取り終わったと言える条件」）：取ったデータの点検表。
+    種類ごとに、銘柄数・件数・最初と最後の日・年ごとの件数・少ない年を出す。銘柄コードや値は出さない（数だけ）。
+    プランを下げる前に、この表で「抜けている期間がない」ことを確かめる。結果は store["fetch_audit"] に残す。"""
+    au = {"made_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"), "api": "J-Quants API v2",
+          "years_ok": _ok_years, "commit": os.environ.get("GITHUB_SHA", "")[:7]}
+
+    def _by_year(dates) -> dict:
+        s_ = pd.Series(pd.to_datetime(pd.Series(list(dates), dtype="object"), errors="coerce")).dropna()
+        return {int(k_): int(v_) for k_, v_ in s_.dt.year.value_counts().sort_index().items()}
+
+    def _low_years(by_: dict) -> list:
+        # 最初と最後の年（途中の年）を除いた年の中央値の半分に届かない年を「少ない年」とする
+        #   1件もない年も「0件」として数える（年ごとの表に出てこない年を見落とさないように）
+        if not by_:
+            return []
+        ys_ = list(range(min(by_), max(by_) + 1))
+        mid_ = [by_.get(y_, 0) for y_ in ys_[1:-1]]
+        if len(mid_) < 3:
+            return []
+        med_ = float(np.median(mid_))
+        return [y_ for y_ in ys_[1:-1] if by_.get(y_, 0) < 0.5 * med_]
+
+    # 株価（いまの一覧＋その時点の一覧にだけある銘柄）。年ごとは「その年に1日でも値がある銘柄の数」
+    q_years, q_rows, q_first, q_last, n_split, n_q = {}, 0, None, None, 0, 0
+    for src_ in ("quotes", "x_quotes"):
+        for v_ in (store.get(src_) or {}).values():
+            if v_ is None or len(v_) == 0:
+                continue
+            n_q += 1
+            ds_ = [d_ for d_ in q_dates(v_) if d_]
+            if not ds_:
+                continue
+            q_rows += len(ds_)
+            q_first = min(q_first, ds_[0]) if q_first else ds_[0]
+            q_last = max(q_last, ds_[-1]) if q_last else ds_[-1]
+            for y_ in {int(d_[:4]) for d_ in ds_}:
+                q_years[y_] = q_years.get(y_, 0) + 1
+            try:
+                af_ = (pd.DataFrame(v_)["AdjFactor"] if isinstance(v_, np.ndarray)
+                       else pd.Series([r_.get("AdjFactor", r_.get("AdjustmentFactor")) for r_ in v_]))
+                af_ = pd.to_numeric(af_, errors="coerce")
+                if ((af_.notna()) & (af_ != 1.0)).any():
+                    n_split += 1
+            except Exception:
+                pass
+    au["quotes"] = {"codes": n_q, "rows": q_rows, "first": q_first, "last": q_last, "codes_by_year": q_years,
+                    "low_years": _low_years(q_years), "codes_with_split": n_split}
+    # 財務（開示日の年ごとの件数）と、予想の修正の件数
+    st_dates, n_st, n_rev, doc_kinds = [], 0, 0, {}
+    for src_ in ("stmts", "x_stmts"):
+        for rows_ in (store.get(src_) or {}).values():
+            if not rows_:
+                continue
+            n_st += 1
+            for r_ in rows_:
+                st_dates.append(str(r_.get("DiscDate", ""))[:10])
+                dt_ = str(r_.get("DocType", ""))
+                k_ = "予想の修正" if "Revision" in dt_ else ("通期" if "FY" in dt_ else "四半期など")
+                doc_kinds[k_] = doc_kinds.get(k_, 0) + 1
+                n_rev += int("Revision" in dt_)
+    st_by = _by_year([d_ for d_ in st_dates if d_])
+    au["stmts"] = {"codes": n_st, "rows": len(st_dates), "first": min((d_ for d_ in st_dates if d_), default=None),
+                   "last": max((d_ for d_ in st_dates if d_), default=None), "rows_by_year": st_by,
+                   "low_years": _low_years(st_by), "kinds": doc_kinds}
+    # 配当金情報（通知日の年ごと）。記念・特別、予想と決定、削除の件数
+    dv_dates, n_dv, cs_, fr_, del_ = [], 0, {}, {}, 0
+    for rows_ in (store.get("lab14_divs") or {}).values():
+        if rows_ is None:
+            continue
+        n_dv += 1
+        for r_ in rows_:
+            dv_dates.append(str(r_.get("PubDate", ""))[:10])
+            c_ = str(r_.get("CommSpecCode") or "").strip() or "空"
+            cs_[c_] = cs_.get(c_, 0) + 1
+            f_ = str(r_.get("FRCode") or "").strip() or "空"
+            fr_[f_] = fr_.get(f_, 0) + 1
+            del_ += int(str(r_.get("StatCode") or "").strip() == "3")
+    dv_by = _by_year([d_ for d_ in dv_dates if d_])
+    au["divs"] = {"codes": n_dv, "codes_with_rows": sum(1 for v_ in (store.get("lab14_divs") or {}).values() if v_),
+                  "rows": len(dv_dates), "first": min((d_ for d_ in dv_dates if d_), default=None),
+                  "last": max((d_ for d_ in dv_dates if d_), default=None), "rows_by_year": dv_by,
+                  "low_years": _low_years(dv_by), "comm_spec": cs_, "fr": fr_, "deleted": del_}
+    # その時点の銘柄一覧
+    uh_ = store.get("uni_hist") or {}
+    sz_ = [len(v_) for v_ in uh_.values()]
+    au["uni_hist"] = {"months": len(uh_), "first": min(uh_) if uh_ else None, "last": max(uh_) if uh_ else None,
+                      "min_n": min(sz_) if sz_ else 0, "max_n": max(sz_) if sz_ else 0,
+                      "only_hist_codes": len([c_ for c_ in (store.get("x_quotes") or {})
+                                              if c_ not in {u_["code"] for u_ in store.get("universe", [])}]),
+                      "no_price": len(store.get("x_nodata", []))}
+    # ETF・取引カレンダー・元の行の控え
+    au["etf"] = {c_: {"first": (q_dates(v_) or [None])[0], "last": q_last_date(v_)}
+                 for c_, v_ in (store.get("etf_quotes") or {}).items()}
+    cal_ = store.get("calendar_raw") or []
+    au["calendar"] = {"rows": len(cal_), "first": str(cal_[0].get("Date"))[:10] if cal_ else None,
+                      "last": str(cal_[-1].get("Date"))[:10] if cal_ else None}
+    rz_ = store.get("raw_z") or {}
+    au["raw_z"] = {k_: {"codes": len(v_), "mb": round(sum(len(b_) for b_ in v_.values()) / 1e6, 1)} for k_, v_ in rz_.items()}
+    # 取り終わったと言える条件（計画の追記2。結果を見る前に決めた）
+    probs = []
+    if (au["years_ok"] or 0) < 19 and au["quotes"]["first"] and au["quotes"]["first"] > "2008-12-31":
+        probs.append("株価が2008年までさかのぼれていない")
+    _jp = {"quotes": "株価", "stmts": "財務", "divs": "配当金情報"}
+    for k_ in ("quotes", "stmts", "divs"):
+        if au[k_]["low_years"]:
+            probs.append(f"{_jp[k_]}の少ない年 {au[k_]['low_years']}")
+    if au["divs"]["first"] and au["divs"]["first"] > "2013-12-31":
+        probs.append("配当金情報が2013年までさかのぼれていない")
+    if not au["uni_hist"]["months"]:
+        probs.append("その時点の銘柄一覧がない")
+    if "1306" not in au["etf"] or not au["etf"]["1306"]["first"] or au["etf"]["1306"]["first"] > "2008-12-31":
+        probs.append("TOPIX の ETF（1306）が2008年までない")
+    if not rz_.get("divs"):
+        probs.append("配当金情報の元の行の控えがない")
+    au["problems"] = probs
+    store["fetch_audit"] = au
+    print("\n  ■ 取ったデータの点検（銘柄コードや値は出さず、数だけ）")
+    print(f"    作った日時 {au['made_utc']}（UTC）・{au['api']}・さかのぼれる期間 {au['years_ok']}年・コードの版 {au['commit'] or '—'}")
+    q_ = au["quotes"]
+    print(f"    株価 … {q_['codes']:,}銘柄・{q_['rows']:,}行・{q_['first']}〜{q_['last']}・分割や併合のあった銘柄 {q_['codes_with_split']:,}")
+    print("      年ごとの銘柄数 … " + "・".join(f"{y_}:{n_}" for y_, n_ in sorted(q_['codes_by_year'].items())))
+    s_ = au["stmts"]
+    print(f"    財務 … {s_['codes']:,}銘柄・{s_['rows']:,}件・{s_['first']}〜{s_['last']}・"
+          + "・".join(f"{k_} {v_:,}" for k_, v_ in sorted(s_['kinds'].items())))
+    print("      年ごとの件数 … " + "・".join(f"{y_}:{n_}" for y_, n_ in sorted(s_['rows_by_year'].items())))
+    d_ = au["divs"]
+    print(f"    配当金情報 … {d_['codes']:,}銘柄（通知があった {d_['codes_with_rows']:,}）・{d_['rows']:,}件・{d_['first']}〜{d_['last']}・"
+          f"削除 {d_['deleted']:,}件")
+    print("      記念・特別の区分 … " + "・".join(f"{k_}:{v_:,}" for k_, v_ in sorted(d_['comm_spec'].items()))
+          + " ／ 予想と決定 … " + "・".join(f"{k_}:{v_:,}" for k_, v_ in sorted(d_['fr'].items())))
+    print("      年ごとの件数 … " + "・".join(f"{y_}:{n_}" for y_, n_ in sorted(d_['rows_by_year'].items())))
+    u_ = au["uni_hist"]
+    print(f"    その時点の一覧 … {u_['months']}か月（{u_['first']}〜{u_['last']}・1か月 {u_['min_n']}〜{u_['max_n']}社）・"
+          f"いまの一覧にない銘柄 {u_['only_hist_codes']:,}（株価が取れなかった {u_['no_price']}）")
+    print("    ETF … " + "・".join(f"{c_} {v_['first']}〜{v_['last']}" for c_, v_ in au["etf"].items()))
+    print(f"    取引カレンダー … {au['calendar']['rows']:,}日（{au['calendar']['first']}〜{au['calendar']['last']}）")
+    print("    元の行の控え … " + ("・".join(f"{k_} {v_['codes']:,}銘柄（{v_['mb']}MB）" for k_, v_ in au["raw_z"].items()) or "なし"))
+    print("    → " + ("取り終わったと言える条件を満たしています" if not probs else "気になる点：" + "／".join(probs)))
+    return au
 
 
 def _ln_years(sp: str) -> float:
@@ -11026,6 +11261,9 @@ def long_note_yield_diag(panel: pd.DataFrame, spans, horizon: int = 24) -> dict:
             emg |= pd.to_numeric(p[c], errors="coerce").fillna(0) > 0
     cand = (p["in_uni_live"].fillna(False).astype(bool) & p["screen_pass_np"].fillna(False).astype(bool)
             & (y >= 3.0) & ~emg)
+    # B2（12月17日夜に足した）：利回り3％以上で、8条件のどれかで落ちた銘柄×月（印なし）。8条件の効き目と比べるため
+    fail = (p["in_uni_live"].fillna(False).astype(bool) & ~p["screen_pass_np"].fillna(False).astype(bool)
+            & (y >= 3.0) & ~emg)
     p["_y"] = y
     c_ = p[cand]
     gsz = c_.groupby(["date", "tier_audit_ref"])["_y"].transform("size")
@@ -11043,14 +11281,15 @@ def long_note_yield_diag(panel: pd.DataFrame, spans, horizon: int = 24) -> dict:
     px = pd.to_numeric(p["price"], errors="coerce").to_numpy(dtype=float)
     codes = p["code"].astype(str).to_numpy()
     cand_np = cand.to_numpy()
+    calc_np = cand_np | fail.to_numpy()
     starts = np.r_[0, np.flatnonzero(codes[1:] != codes[:-1]) + 1] if n else np.array([], dtype=int)
     ends = np.r_[starts[1:], n] if n else np.array([], dtype=int)
     for s0, e0 in zip(starts, ends):
-        if not cand_np[s0:e0].any():
+        if not calc_np[s0:e0].any():
             continue
         mm = mon[s0:e0]
         for i in range(s0, e0):
-            if not cand_np[i]:
+            if not calc_np[i]:
                 continue
             m2 = mon[i] + horizon
             j_hi = s0 + int(np.searchsorted(mm, m2, side="right"))       # i より後で、m2 の月までの行
@@ -11077,9 +11316,10 @@ def long_note_yield_diag(panel: pd.DataFrame, spans, horizon: int = 24) -> dict:
     if rec_lo is not None and rec_hi is not None and rec_hi > rec_lo:
         per["最近（参考）"] = (p["date"] >= rec_lo) & (p["date"] <= rec_hi)
     candm = cand.to_numpy()
+    failm = fail.to_numpy()
 
-    def summ(m_):
-        m_ = np.asarray(m_, dtype=bool) & candm
+    def summ(m_, base_=None):
+        m_ = np.asarray(m_, dtype=bool) & (candm if base_ is None else base_)
         k_ = int(m_.sum())
         if k_ == 0:
             return None
@@ -11104,10 +11344,11 @@ def long_note_yield_diag(panel: pd.DataFrame, spans, horizon: int = 24) -> dict:
         if "tier_pit_grow" in p.columns:
             rows_ += [("組S（その月末の情報）", pm_ & (p["tier_pit_grow"] == "S")), ("組A（その月末の情報）", pm_ & (p["tier_pit_grow"] == "A")),
                       ("組B（その月末の情報）", pm_ & (p["tier_pit_grow"] == "B"))]
-        rows_ += [("候補全体", pm_)]
+        rows_ += [("候補全体", pm_), ("8条件で落ちた（利回り3％以上）", pm_)]
         out[pn_] = {}
         for nm_, mk_ in rows_:
-            s_ = summ(mk_.to_numpy() if hasattr(mk_, "to_numpy") else mk_)
+            s_ = summ(mk_.to_numpy() if hasattr(mk_, "to_numpy") else mk_,
+                      failm if nm_.startswith("8条件で落ちた") else None)
             out[pn_][nm_] = s_
             if s_ is None:
                 print(f"      {nm_:<22}… なし")
@@ -11129,6 +11370,20 @@ def long_note_yield_diag(panel: pd.DataFrame, spans, horizon: int = 24) -> dict:
             res["verdict"] = "注意書きを足す" if (ratio_ >= 2.0 and diff_ >= 3.0) else "そのまま"
         print(f"    判定 … 高い側1/3 {hi_['big']:.1f}％・低い側1/3 {lo_['big']:.1f}％"
               + (f"（差 {res['diff']:+.1f}pt・{res['ratio']:.1f}倍）" if "diff" in res else "") + f" → {res['verdict']}")
+    # B2 の判定（先に決めたこと）：一度も見ていない期間で、8条件で落ちた株の大きな減配の割合が、通った株（候補全体）の
+    #   1.5倍以上かつ2pt 以上高い → 「8条件で減配しにくい会社を選ぶ」は20年分でも成り立つ ／ 通った株の方が高いか同じ → 成り立たない
+    pa_, fa_ = o_.get("候補全体"), o_.get("8条件で落ちた（利回り3％以上）")
+    res["b2"] = "数えられない"
+    if pa_ and fa_:
+        if min(pa_["co"], fa_["co"]) < 30 or min(pa_["n"], fa_["n"]) < 300:
+            res["b2"] = "数が少なく決められない"
+        elif fa_["big"] >= 1.5 * pa_["big"] and fa_["big"] - pa_["big"] >= 2.0:
+            res["b2"] = "成り立つ"
+        elif fa_["big"] <= pa_["big"]:
+            res["b2"] = "成り立たない"
+        else:
+            res["b2"] = "はっきりしない"
+        print(f"    B2 の判定 … 8条件で落ちた株 {fa_['big']:.1f}％・通った株 {pa_['big']:.1f}％ → {res['b2']}")
     res["table"] = out
     LN_DIAG.update(res)
     try:
@@ -11139,7 +11394,109 @@ def long_note_yield_diag(panel: pd.DataFrame, spans, horizon: int = 24) -> dict:
     return res
 
 
-def long_note_report(gf: pd.DataFrame, cond_cols: list, spans, panel: pd.DataFrame) -> dict:
+def long_note_special_diag(store: dict, panel: pd.DataFrame, spans, since: str = "2014-06-30") -> dict:
+    """B3（2026年12月17日夜。計画 long_note_plan_2026-12-17 の追記）：記念・特別配当がなくなった年の「見かけの減配」を数える。
+
+    出来事 … その月末までの開示で、実績の年間配当が前の通期より30％以上減った（無配を含む）と新しく分かった月
+             （note の売る合図「減配3割以上」の土台。決算短信の合計の配当で比べている）
+    数える出来事 … since 以降で、その前の24か月のうちに M の買い候補（範囲・8条件・予想の利回り3％以上・印なし）だった会社
+    前の期に記念・特別配当があったか … 配当金情報（決定の通知）で、前の通期（期末の前365日〜期末）の基準日の配当に、
+             記念・特別の区分（1 記念・2 特別・3 記念・特別）があった
+    普通配当でも減ったか … 2022年6月6日以降の通知で記念・特別の金額が分かる期だけ、普通配当（1株配当−記念−特別）で比べる"""
+    divs_all = store.get("lab14_divs") or {}
+    if not divs_all:
+        print("    配当金情報がありません（取っていない）。数えられません")
+        return {"verdict": "数えられない"}
+    need = ["date", "code", "div_chg", "screen_pass_np", "in_uni_live", "yield"]
+    if any(c not in panel.columns for c in need):
+        print("    列が足りないので数えられません")
+        return {"verdict": "数えられない"}
+    p = panel[need + [c for c in ("div_cut10", "op_cut20") if c in panel.columns]].copy()
+    p["date"] = pd.to_datetime(p["date"])
+    p = p.sort_values(["code", "date"]).reset_index(drop=True)
+    y = pd.to_numeric(p["yield"], errors="coerce")
+    emg = pd.Series(False, index=p.index)
+    for c in ("div_cut10", "op_cut20"):
+        if c in p.columns:
+            emg |= pd.to_numeric(p[c], errors="coerce").fillna(0) > 0
+    cand = (p["in_uni_live"].fillna(False).astype(bool) & p["screen_pass_np"].fillna(False).astype(bool) & (y >= 3.0) & ~emg)
+    mon = (p["date"].dt.year * 12 + p["date"].dt.month).to_numpy(dtype=np.int64)
+    dch = pd.to_numeric(p["div_chg"], errors="coerce").to_numpy(dtype=float)
+    codes = p["code"].astype(str).to_numpy()
+    cand_np = cand.to_numpy()
+    t0 = pd.Timestamp(since)
+    events = []
+    n = len(p)
+    starts = np.r_[0, np.flatnonzero(codes[1:] != codes[:-1]) + 1] if n else np.array([], dtype=int)
+    ends = np.r_[starts[1:], n] if n else np.array([], dtype=int)
+    for s0, e0 in zip(starts, ends):
+        for i in range(s0 + 1, e0):
+            v_, pv_ = dch[i], dch[i - 1]
+            if np.isnan(v_) or v_ > -0.30 or (not np.isnan(pv_) and v_ == pv_):
+                continue
+            if p.at[i, "date"] < t0:
+                continue
+            lo_ = mon[i] - 24
+            was_ = bool(np.any(cand_np[s0:i] & (mon[s0:i] >= lo_)))
+            if was_:
+                events.append((codes[i], p.at[i, "date"], float(v_)))
+    rows = []
+    for code, d_, v_ in events:
+        px_ = quotes_to_df(store["quotes"].get(code, []))
+        ft_ = fund_timeline(store["stmts"].get(code, []), px_ if not px_.empty else None)
+        if ft_.empty or "fy" not in ft_.columns:
+            rows.append({"code": code, "date": d_, "chg": v_, "flag": None, "ord_chg": None})
+            continue
+        ft_ = ft_[pd.to_datetime(ft_["date"]) <= d_]
+        fys_ = sorted({str(x)[:10] for x in ft_["fy"].dropna() if str(x)[:10]})
+        if len(fys_) < 2:
+            rows.append({"code": code, "date": d_, "chg": v_, "flag": None, "ord_chg": None})
+            continue
+        fe_cur, fe_prev = pd.Timestamp(fys_[-1]), pd.Timestamp(fys_[-2])
+        recs_ = lab14_parse_divs(divs_all.get(code))
+        prev_ = [r for r in recs_ if fe_prev - pd.Timedelta(days=365) < r["rec"] <= fe_prev + pd.Timedelta(days=3)]
+        cur_ = [r for r in recs_ if fe_prev + pd.Timedelta(days=3) < r["rec"] <= fe_cur + pd.Timedelta(days=3)]
+        flag_ = None if not prev_ else any(r.get("cs") in ("1", "2", "3") for r in prev_)
+        ord_chg_ = None
+        if prev_ and cur_ and all(str(r["pub"])[:10] >= "2022-06-06" for r in prev_ + cur_):
+            o_prev = sum(r["rate"] - r["comm"] - r["spec"] for r in prev_)
+            o_cur = sum(r["rate"] - r["comm"] - r["spec"] for r in cur_)
+            if o_prev > 0:
+                ord_chg_ = o_cur / o_prev - 1.0
+        rows.append({"code": code, "date": d_, "chg": v_, "flag": flag_, "ord_chg": ord_chg_})
+    df = pd.DataFrame(rows)
+    res = {"n": int(len(df))}
+    print(f"    数える出来事 … {since[:7]} 以降に「減配3割以上」と新しく分かった月で、その前の24か月に M の買い候補だった会社：{len(df)}件"
+          f"（{df['code'].nunique() if len(df) else 0}社）")
+    if df.empty:
+        res["verdict"] = "数えられない"
+        print("    出来事がありません")
+        return res
+    known_ = df[df["flag"].notna()]
+    fl_ = known_[known_["flag"] == True]
+    share_ = 100.0 * len(fl_) / max(len(known_), 1)
+    yrs_ = max((df["date"].max() - df["date"].min()).days / 365.25, 1.0)
+    print(f"    前の期の配当金情報が見つかった出来事 {len(known_)}件のうち、前の期に記念・特別配当があった {len(fl_)}件（{share_:.0f}％・1年あたり {len(fl_) / yrs_:.1f}件）")
+    oc_ = df[df["ord_chg"].notna()]
+    if len(oc_):
+        ok_ = oc_[oc_["ord_chg"] > -0.30]
+        print(f"    2022年6月以降で普通配当まで分かる出来事 {len(oc_)}件のうち、普通配当では3割以上減っていなかった（見かけの減配） {len(ok_)}件")
+        res["ord_known"], res["ord_ok"] = int(len(oc_)), int(len(ok_))
+    by_y = df.assign(y=df["date"].dt.year).groupby("y").agg(件=("code", "size"), 記念特別あり=("flag", lambda s_: int((s_ == True).sum())))
+    print("    年ごと（件・前の期に記念・特別あり）： " + " ／ ".join(f"{int(k)} {int(r['件'])}・{int(r['記念特別あり'])}" for k, r in by_y.iterrows()))
+    res.update({"known": int(len(known_)), "flagged": int(len(fl_)), "share": share_, "per_year": len(fl_) / yrs_})
+    # 先に決めた使い方：前の期に記念・特別配当があった出来事が、数えられた出来事の10％以上か、1年あたり1件以上 → 規則を直す案
+    res["verdict"] = ("決まりを直す" if (len(known_) >= 10 and (share_ >= 10.0 or len(fl_) / yrs_ >= 1.0))
+                      else "注意書き" if len(known_) >= 10 else "数が少なく決められない")
+    print(f"    B3 の判定 … {res['verdict']}")
+    try:
+        df.to_csv(OUTDIR / "long_note_special_diag.csv", index=False, encoding="utf-8-sig")
+    except Exception as e_:
+        log.warning("B3 の明細を書き出せませんでした: %s", e_)
+    return res
+
+
+def long_note_report(gf: pd.DataFrame, cond_cols: list, spans, panel: pd.DataFrame, store: dict | None = None) -> dict:
     """20年分で note の決まり（M）を確かめる（2026年12月17日。計画は long_note_plan_2026-12-17）。
     判定は一度も見ていない期間（〜2018年7月）の窓だけ。最近は通しの1つ（参考・9年分との突き合わせ）。"""
     os_, rs_ = spans
@@ -11255,14 +11612,40 @@ def long_note_report(gf: pd.DataFrame, cond_cols: list, spans, panel: pd.DataFra
         log.exception("3 を数えられませんでした: %s", e_)
         res["diag"] = {"verdict": "数えられない"}
 
-    # ── 4. hold5 ──
-    print("\n  ■ 4. hold5：組Sの利回りの過去比で、順番・待つ・買い増す")
+    # ── 4. hold5 ── 2026年12月17日夜：GPT 61通目を受けて外した（計画の追記2）。形を回したときだけ出す
+    if "ルール" in gf.columns and any(VARIANTS[n_]["label"] in set(gf["ルール"].unique()) for _k, n_, _s, _b in LN_H5_ROWS):
+        print("\n  ■ 4. hold5：組Sの利回りの過去比で、順番・待つ・買い増す（参考。long_note では外した）")
+        print(hdr)
+        for k_, n_, sh_, b_ in LN_H5_ROWS:
+            stat_line(k_, n_, sh_)
+        print(hdr2)
+        res["h5"] = {k_: pair(k_, n_, b_) for k_, n_, sh_, b_ in LN_H5_ROWS}
+    else:
+        print("\n  ■ 4. hold5 … 外した（GPT 61通目。新しい売買の決まり探しになるため。計画の追記2）")
+        res["h5"] = {}
+
+    # ── B1. 読者向けの「予想が未定は見送る」──
+    print("\n  ■ B1. 読者向けの「配当の予想が未定は見送る」（リーマン・ショックや震災のあとの時期を含めて）")
     print(hdr)
-    for k_, n_, sh_, b_ in LN_H5_ROWS:
+    for k_, n_, sh_, b_ in LN_V2_ROWS:
         stat_line(k_, n_, sh_)
     print(hdr2)
-    r4 = {k_: pair(k_, n_, b_) for k_, n_, sh_, b_ in LN_H5_ROWS}
-    res["h5"] = r4
+    rb1 = {k_: pair(k_, n_, b_) for k_, n_, sh_, b_ in LN_V2_ROWS}
+    res["v2"] = rb1
+    try:
+        _si = globals().get("SPEC2_INFO") or {}
+        if isinstance(_si, dict) and _si:
+            print("    （候補のうち予想が未定の割合などの内訳は、ログの「仕様 v2」の行にあります）")
+    except Exception:
+        pass
+
+    # ── B3. 記念・特別配当のあとの「見かけの減配」──
+    print("\n  ■ B3. 記念・特別配当がなくなった年の「見かけの減配」（2014年6月以降。配当金情報で数える）")
+    try:
+        res["b3"] = long_note_special_diag(store or {}, panel, spans)
+    except Exception as e_:
+        log.exception("B3 を数えられませんでした: %s", e_)
+        res["b3"] = {"verdict": "数えられない"}
 
     # ── 使い方（先に決めたこと）──
     print("\n  使い方（先に決めたこと）")
@@ -11285,8 +11668,8 @@ def long_note_report(gf: pd.DataFrame, cond_cols: list, spans, panel: pd.DataFra
         print("    2 組Sの例外 … 片方の結果しかない → 決められない（もう一度回す）")
     print("    3 利回りの高さ … " + {"注意書きを足す": "高い側で大きな減配がはっきり多い → note に「組の中でも利回りが特に高い会社は、減配の前ぶれのことがある」注意書きを足す（順番の決まりは変えない）",
                                     "そのまま": "はっきりした差はない → note はそのまま"}.get(res["diag"].get("verdict"), res["diag"].get("verdict", "—")))
-    for k_, kg_ in (("Y1", "Y1_g"), ("Y2", "Y2_g"), ("Y5", "Y5_g")):
-        a_, b_ = r4.get(k_), r4.get(kg_)
+    for k_, kg_ in ((("Y1", "Y1_g"), ("Y2", "Y2_g"), ("Y5", "Y5_g")) if res["h5"] else ()):
+        a_, b_ = res["h5"].get(k_), res["h5"].get(kg_)
         if not (a_ and b_):
             print(f"    4 {k_} … 結果がそろっていない → 決められない")
             continue
@@ -11296,6 +11679,16 @@ def long_note_report(gf: pd.DataFrame, cond_cols: list, spans, panel: pd.DataFra
                 "Y5": ("持っている組Sを過去比で安いときに買い増しても、20年分でも大きくは悪くならない（9年分と同じ）",
                        "持っている組Sの買い増しは、20年分では成績を削った → ワタナベさん自身もやめる方がよい")}[k_]
         print(f"    4 {k_} … " + ("両方とも通った → " + msg_[0] if both_ else "どちらかが通らなかった → " + msg_[1]) + "。note は変えない")
+    if rb1.get("V2"):
+        print("    B1 予想が未定は見送る … " + ("「多少の差」を通った → note の読者向けの見送りはそのまま" if rb1["V2"]["ok"]
+                                      else "「多少の差」を通らなかった → 暴落のあとの時期に、見送りが成績を削った。note の扱いを見直す案を出す（決めるのはワタナベさん）"))
+    b2_ = (res.get("diag") or {}).get("b2", "数えられない")
+    print("    B2 8条件の効き目 … " + {"成り立つ": "8条件で落ちた株の方が、そのあと大きく減配しやすかった → note の「配当が減りにくい会社を選ぶ」はそのまま",
+                                    "成り立たない": "通った株の方が減配しやすいか同じ → note の書き方を弱める（「減配の記録や財務の目安で、無理のない会社に絞る」まで）",
+                                    "はっきりしない": "差はあるが小さい → note の書き方は控えめにする（「減りにくい」と言い切らない）"}.get(b2_, b2_))
+    b3_ = (res.get("b3") or {}).get("verdict", "数えられない")
+    print("    B3 記念・特別配当 … " + {"決まりを直す": "前の期に記念・特別配当があった減配が多い → note とキットの売る合図を「記念・特別を除いた普通配当で比べる」に直す案を出す",
+                                     "注意書き": "多くはない → note に「前の期に記念・特別配当があった会社は、決算短信の注記で普通配当を確かめる」注意書きを足す"}.get(b3_, b3_))
     globals()["LN_RESULT"] = res
     return res
 
@@ -15531,7 +15924,9 @@ def lab14_parse_divs(rows: list) -> list:
         except (ValueError, TypeError):
             exd_ = None
         out.append({"rec": pd.Timestamp(rec_), "ex": exd_, "rate": rate_, "ifc": ifc_,
-                    "comm": fnum(r.get("CommDivRate")) or 0.0, "spec": fnum(r.get("SpecDivRate")) or 0.0, "pub": t_[0]})
+                    "comm": fnum(r.get("CommDivRate")) or 0.0, "spec": fnum(r.get("SpecDivRate")) or 0.0, "pub": t_[0],
+                    # 2026年12月17日（long_note の B3）：記念配当/特別配当コード（0 通常・1 記念・2 特別・3 記念・特別）
+                    "cs": str(r.get("CommSpecCode") or "").strip()})
     return sorted(out, key=lambda x_: (x_["rec"], x_["ifc"]))
 
 
@@ -16900,6 +17295,7 @@ def lab16_fetch_divs(codes: list, dc: dict, key: str | None) -> tuple:
         try:
             time.sleep(API_SLEEP)
             rows_ = jq_.get("/v2/fins/dividend", {"code": c_})
+            _raw_z_put("divs", c_, rows_)          # 2026年12月17日夜：届いた行を項目ごと控える（長い期間の検証のときだけ）
             kept_ = [{f_: r_.get(f_, r_.get(LAB14_DIV_V1.get(f_, f_))) for f_ in LAB14_DIV_FIELDS} for r_ in (rows_ or [])]
             if kept_ and not any(k_.get("RecDate") is not None and k_.get("DivRate") is not None for k_ in kept_):
                 note = ("配当金情報の項目名が想定と違ったので、読めませんでした（届いた項目："
@@ -18697,6 +19093,7 @@ def rev2_refresh_stmts(jq: "JQ", store: dict) -> bool:
             log.warning("財務の取り直しに失敗 %s: %s（前の財務のまま）", c, e)
             continue
         if st:
+            _raw_z_put("stmts", c, st)
             store.setdefault(k, {})[c] = prune_stmts(st)
         done.add(c)
         if i % 200 == 0:
@@ -21125,6 +21522,15 @@ def main() -> int:
                 print("\n■ まだ終わっていません（信用残高は取り終えましたが、計算の時間が残っていません）")
                 print("　 同じ設定のまま、もう一度「Run workflow」を押してください。今度は計算から始まります。")
                 return EXIT_UNFINISHED
+        if getattr(args, "long_note", False) and not store.get("note_divs_complete") and not CACHE_ONLY:
+            # 2026年12月17日（long_note の B3）：配当金情報（プレミアムだけ。2013年2月から）を全銘柄分取る。
+            #   記念・特別配当がなくなった年の「見かけの減配」を数えるため。取った分は20年分のキャッシュに残す（lab14 と同じ形）。
+            #   プランを下げる前に取り終える（下げたあとは取れない）。取り終えたら note_divs_complete を立てる
+            key = os.environ.get("J_QUANTS_API_KEY")
+            if not key:
+                log.error("J_QUANTS_API_KEY が設定されていません")
+                return 2
+            return long_note_fetch(store, key)
         UNI_NOW = {u["code"] for u in store["universe"]}
         UNI_HIST = {k: set(v) for k, v in store.get("uni_hist", {}).items()}
         if _need_scale:
@@ -22875,8 +23281,8 @@ def main() -> int:
             # 2026年12月6日：note の決まりの判定の列（分割・併合の基準を直した計算＝パネルと同じ形で作る）
             for lb_ in lbs_:
                 panels[lb_] = lab16_with_fix(lambda p_=panels[lb_]: add_note_columns(store, p_))
-        if getattr(args, "spec_v2", False):
-            # 2026年12月6日：仕様 v2 の、読者向けに形を変える候補の列
+        if getattr(args, "spec_v2", False) or getattr(args, "long_note", False):
+            # 2026年12月6日：仕様 v2 の、読者向けに形を変える候補の列（12月17日：long_note の B1 でも使う）
             for lb_ in lbs_:
                 panels[lb_] = add_spec2_columns(store, panels[lb_])
         if getattr(args, "val_exit", False):
@@ -25084,7 +25490,7 @@ def main() -> int:
 
         if getattr(args, "long_note", False) and nm and nm[0] == "au_mpit":
             try:
-                long_note_report(gf, cond_cols, _long_spans, panels[lbs_[0]])
+                long_note_report(gf, cond_cols, _long_spans, panels[lbs_[0]], store)
             except Exception as e_:
                 log.exception("20年分で note の決まりを確かめた結果を出せませんでした: %s", e_)
 
