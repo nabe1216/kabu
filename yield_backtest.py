@@ -2549,8 +2549,27 @@ for _k in ("au_y1", "au_y2", "au_y5"):
                               label=VARIANTS[_k]["label"].split(" ", 1)[0] + "_g " + VARIANTS[_k]["label"].split(" ", 1)[1]
                               + "（組はその月末の情報だけで）")
 del _k
+# ── 2026年12月18日：発売する読者版の通し（L）。計画 long_note_plan_2026-12-17 の追記3（結果を見る前に書いた）──
+#   L   … M ＋ W5 ＋ 組はその月末の情報だけ（M_g と同じ）＋ データなし（配当性向・割高さ・自己資本比率）・予想の数字なし・
+#           配当の記録が3期未満は見送る（本文の「この記事」の列とキットと同じ）。予算の式・上限・揃え直しは M と同じ
+#           （1社の予算＝資産÷15×組の重み÷1.5、S2.0・A1.5・B1.0、最大20社は総当たりの保有上限、6月と12月に1.25倍）
+#   L_h … L から「配当の記録3期未満は見送る」だけ外す（2008〜2011年はデータの始まりの都合で記録が3期に届かないので、その影響を分ける）
+#   L3・L3o … L を元本300万円で、100株単位・1株単位（動きを見るだけ。資金投入は一括のときだけ）
+_AU_L = dict(_AU_M_FULL, tier_col="tier_pit_grow", screen_col="screen_l",
+             emg_sell={"cut_min": 0.30, "op_hold_tiers": ["S"]})
+VARIANTS.update({
+    "au_l": _lab_rule("L 発売する読者版（M＋W5＋組はその月末の情報だけ＋データなし・予想なし・配当の記録3期未満は見送る）", **_AU_L),
+    "au_lh": _lab_rule("L_h L から配当の記録3期未満の見送りだけ外した形（その影響を分けるため）", **dict(_AU_L, screen_col="screen_v2")),
+    "au_l3": _lab_rule("L3 L を元本300万円・100株単位で（動きを見る）", **dict(_AU_L, capital_fix=3_000_000, grid_ramps=[0])),
+    "au_l3o": _lab_rule("L3o L を元本300万円・1株単位で（動きを見る）",
+                        **dict(_AU_L, capital_fix=3_000_000, grid_ramps=[0], odd_lot=True)),
+})
+LN_L_ROWS = (("L", "au_l", "発売する読者版", "au_mgrow"),
+             ("L_h", "au_lh", "L から記録3期未満の見送りを外す", "au_mgrow"))
+LN_L3_ROWS = (("L3", "au_l3", "300万円・100株単位"), ("L3o", "au_l3o", "300万円・1株単位"), ("L", "au_l", "1,000万円・100株単位（参考）"),
+              ("L_h", "au_lh", "L_h・1,000万円（参考）"))
 # 並び：(記号, ルール名, 短い説明, 比べる相手)。nm の先頭は au_mpit（au_m を先頭にすると audit_report が動くため）
-LN_ONLY = "au_mpit,au_m,au_mgrow,au_meq,au_w5,au_w5g,au_v2"   # 2026年12月17日夜：A4（hold5 の Y1・Y2・Y5 と _g）は GPT 61通目を受けて外した（計画の追記2）
+LN_ONLY = "au_mpit,au_m,au_mgrow,au_meq,au_w5,au_w5g,au_v2,au_l,au_lh,au_l3,au_l3o"   # 2026年12月17日夜：A4（hold5 の Y1・Y2・Y5 と _g）は GPT 61通目を受けて外した（計画の追記2）。12月18日：L を足した（追記3）
 LN_TIER_ROWS = (("M_pit", "au_mpit", "組を業界の上位だけで（S なし）", "au_m"),
                 ("M_g", "au_mgrow", "組をその月末の情報だけで", "au_m"),
                 ("M_eq", "au_meq", "組の金額を同じに（参考）", "au_m"))
@@ -4381,6 +4400,13 @@ def fund_timeline(stmts: list[dict], px: pd.DataFrame | None = None) -> pd.DataF
             r = fn(df[key].iloc[:i + 1].tolist()) if key in df.columns else None
             out.append(np.nan if r is None else float(r))
         df[col] = out
+    # 2026年12月17日夜（long_note・GPT 61通目「何期確かめられたか」）：その開示の時点で、①（10期減配なし）が見られた
+    #   配当の記録の期数（_no_cut が見るのと同じ数え方。3未満なら判定なしで通過している）。判定には使わない（数えるだけ）
+    if "divann" in df.columns:
+        _dv = df["divann"].tolist()
+        df["div_hist_n"] = [float(sum(1 for v in _dv[:i + 1] if v is not None and not pd.isna(v))) for i in range(len(df))]
+    else:
+        df["div_hist_n"] = np.nan
     return df
 
 
@@ -4391,7 +4417,7 @@ def add_fund_columns(store: dict, panel: pd.DataFrame) -> pd.DataFrame:
     （fund_timeline に株価を渡す）。揃えないと、あとで分割した銘柄のPBRが低く出る。
     """
     panel = panel.copy()
-    cols = ["eps", "bps", "np", "eq", "sales", "sh", "np_prev",
+    cols = ["div_hist_n", "eps", "bps", "np", "eq", "sales", "sh", "np_prev",
             "op", "eqar", "payout", "ok_sales", "ok_op", "ok_np", "ok_div",
             "divann", "div_cut10", "op_cut20", "div_chg", "op_chg", "div2q"]
     for c in cols:
@@ -5897,6 +5923,9 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
     """
     if SIM_V3 is not None:
         cfg = dict(SIM_V3, **cfg)        # 20年分の追加検証24：ルールに書いてある決まりの方を優先する
+    if cfg.get("capital_fix"):
+        # 2026年12月18日（long_note の L）：元本をルールの側で決める（総当たりの元本より優先。読者版の300万円の通し）
+        capital = float(cfg["capital_fix"])
     entry, exits = cfg["entry"], cfg.get("exit", [])
     dyn, cross = cfg.get("dynamic", False), cfg.get("cross", False)
     # 3回目の候補（2026年10月11日に追加）
@@ -8601,6 +8630,19 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
             diag.setdefault("etf_share", []).append(_etf_sleeve / max(value_of(day), 1.0))
         curve.append({"date": dt, "value": value_of(day) + sum(a_ for _, a_ in _div_q),
                       "cash": cash, "names": len(pos)})
+        # 2026年12月18日（long_note の L）：月末ごとの動き。curve と同じ並び
+        #   m_etf … 1306 に置いた割合 ／ m_idle … 株の外にあるお金（資金投入でまだ入れていない分を除く）の割合
+        #   m_open … それまでに新しく買った社数の累計 ／ m_names … 持っている社数
+        _tv18 = value_of(day)
+        _rs18 = capital * (1.0 - min(1.0, (mi + 1) / ramp)) if ramp > 0 else 0.0
+        diag.setdefault("m_etf", []).append((_etf_sleeve / _tv18) if (_etf_r is not None and _tv18 > 0) else float("nan"))
+        diag.setdefault("m_idle", []).append(max(0.0, cash - _rs18) / max(_tv18 - _rs18, 1.0))
+        diag.setdefault("m_open", []).append(int(diag.get("opened", 0)))
+        diag.setdefault("m_names", []).append(len(pos))
+        if pos and "fc_und" in day.columns:
+            # B1（計画の追記2）：持ち株のうち、その月末のいちばん新しい開示に配当の予想の数字がない株の数（読者が確かめられない持ち株）
+            diag["m_fcund"] = diag.get("m_fcund", 0) + sum(1 for c_ in pos if c_ in day.index and bool(day.at[c_, "fc_und"]))
+            diag["m_held"] = diag.get("m_held", 0) + len(pos)
         if cfg.get("log_hold_first") and mi == 0:
             # 2026年11月22日（audit_fix）：最初の月末に買った銘柄と株数（分割を直した株数）。株数を固定した年間配当に使う
             diag["hold_first"] = {c_: sum(sh for sh, _ in st_["lots"]) for c_, st_ in pos.items()}
@@ -10999,10 +11041,13 @@ LN_EXPECT = (
     "2 組Sの例外 … W5 − M は通る（見込み7割）。W5_g − M_g も通る（見込み5割強）。W5_g は W5 より「持った」回数が多い",
     "3 利回りの高さ … 組の中で利回りが高い側3分の1の、24か月のうちの大きな減配の割合は、低い側の2倍以上かつ3pt 以上（見込み5割強）。"
     "候補全体の割合は4〜10％",
-    "4 hold5 … Y1 は通らない（見込み5割強）・Y2 は通らない（6割）・Y5 は通る（6割強）。_g も同じ向き",
+    "4 hold5 … 外した（予想も取り消し。計画の追記2）",
     "B1 予想が未定は見送る … V2 − M は通る（見込み6割）。暴落のあとに未定の会社が増えても、ほかの候補で埋まる",
     "B2 8条件の効き目 … 8条件で落ちた株の大きな減配の割合は、通った株の1.5倍以上・2pt 以上高い（見込み7割）",
-    "B3 記念・特別配当 … 前の期に記念・特別配当があった出来事は1割未満で、1年あたり1件未満（見込み6割）→ 注意書き",
+    "B3 記念・特別配当 … 前の期に記念・特別配当があった出来事は5％未満（見込み6割）→ 注意の1行は「まれに」",
+    "L 発売する読者版 … L − M_g は平均 −1〜+1pt で、多少の差は五分五分（2008〜2011年は配当の記録が3期に届かない会社が多く、L は ETF が多い）。"
+    "L_h − M_g は通る（見込み6割）。300万円の L3 は ETF の割合が平均20〜40％で、50％超が12か月以上続く時期がある（6割。主に2008〜2011年）。"
+    "2012年からに限ると、50％超が12か月以上続く時期はない（6割）。1株単位の L3o は L3 より銘柄数が多く、ETF が少ない（8割）",
 )
 LN_DIAG: dict = {}
 
@@ -11250,7 +11295,7 @@ def long_note_yield_diag(panel: pd.DataFrame, spans, horizon: int = 24) -> dict:
     if miss:
         print(f"    列が足りないので数えられません：{miss}")
         return {}
-    extra = [c for c in ("div_cut10", "op_cut20", "tier_pit_grow") if c in panel.columns]
+    extra = [c for c in ("div_cut10", "op_cut20", "tier_pit_grow", "div_hist_n") if c in panel.columns]
     p = panel[need + extra].copy()
     p["date"] = pd.to_datetime(p["date"])
     p = p.sort_values(["code", "date"]).reset_index(drop=True)
@@ -11275,6 +11320,7 @@ def long_note_yield_diag(panel: pd.DataFrame, spans, horizon: int = 24) -> dict:
     cut = np.full(n, np.nan)
     pchg = np.full(n, np.nan)
     full = np.zeros(n, dtype=bool)
+    ev_big = np.full(n, -1, dtype=np.int64)      # 大きな減配が初めて見えた月（年×12＋月）。同じ減配を何か月も数えないため
     # 月の番号（年×12＋月）で数える。月末の日付が暦の末日でも最後の取引日でも、同じ「先の horizon か月」になる
     mon = (p["date"].dt.year * 12 + p["date"].dt.month).to_numpy(dtype=np.int64)
     dch = pd.to_numeric(p["div_chg"], errors="coerce").to_numpy(dtype=float)
@@ -11296,13 +11342,25 @@ def long_note_yield_diag(panel: pd.DataFrame, spans, horizon: int = 24) -> dict:
             fut = dch[i + 1:j_hi]
             cur = dch[i]
             new_ = ~np.isnan(fut) & ((fut != cur) if not np.isnan(cur) else True)
-            big[i] = float(bool(np.any(new_ & (fut <= -0.30))))
-            cut[i] = float(bool(np.any(new_ & (fut <= -0.10))))
+            hb_ = new_ & (fut <= -0.30)
+            hc_ = new_ & (fut <= -0.10)
             if j_hi - 1 > i and mon[j_hi - 1] == m2:
                 full[i] = True
                 if px[i] > 0 and px[j_hi - 1] > 0:
                     pchg[i] = px[j_hi - 1] / px[i] - 1.0
-    p["_big"], p["_cut"], p["_pchg"], p["_full"] = big, cut, pchg, full
+            # 2026年12月17日夜（GPT 61通目「24か月追跡の分母」）：見えた減配は数える。最後まで見えずに減配も見えなかったもの
+            #   （上場廃止・データの欠け）は「減配なし」にせず数えない（割合の分母から外す）
+            if hb_.any():
+                big[i] = 1.0
+                ev_big[i] = int(mon[i + 1 + int(np.flatnonzero(hb_)[0])])
+            elif full[i]:
+                big[i] = 0.0
+            if hc_.any():
+                cut[i] = 1.0
+            elif full[i]:
+                cut[i] = 0.0
+    p["_big"], p["_cut"], p["_pchg"], p["_full"], p["_evb"] = big, cut, pchg, full, ev_big
+    hn_ = pd.to_numeric(p["div_hist_n"], errors="coerce") if "div_hist_n" in p.columns else pd.Series(np.nan, index=p.index)
 
     oos_lo = min(pd.Timestamp(s.split("〜")[0]) for s in os_) if os_ else None
     oos_hi = pd.Timestamp(LONG_OOS_END)
@@ -11324,15 +11382,20 @@ def long_note_yield_diag(panel: pd.DataFrame, spans, horizon: int = 24) -> dict:
         if k_ == 0:
             return None
         sub = p.loc[m_]
+        nb_ = int(sub["_big"].notna().sum())
+        ev_ = sub.loc[sub["_big"] == 1, ["code", "_evb"]].drop_duplicates()
         return {"n": k_, "co": int(sub["code"].nunique()),
-                "big": float(np.nanmean(sub["_big"])) * 100, "cut": float(np.nanmean(sub["_cut"])) * 100,
+                "big": float(np.nanmean(sub["_big"])) * 100 if nb_ else float("nan"),
+                "cut": float(np.nanmean(sub["_cut"])) * 100 if sub["_cut"].notna().any() else float("nan"),
                 "co_big": int(sub.loc[sub["_big"] == 1, "code"].nunique()),
+                "ev_big": int(len(ev_)), "n_used": nb_, "lost": (1.0 - nb_ / k_) * 100,
                 "pchg": float(np.nanmedian(sub["_pchg"])) * 100 if sub["_pchg"].notna().any() else float("nan"),
                 "full": float(sub["_full"].mean()) * 100}
 
     out = {}
     print(f"    数える集まり … M の買い候補に近い銘柄×月（範囲・8条件・予想の利回り3％以上・印なし）。先の{horizon}か月の開示を見る")
-    print(f"    {'集まり':<22}{'銘柄×月':>8}{'社数':>6}{'大きな減配':>10}{'減配10％以上':>12}{'大きな減配の社数':>14}{'株価の変化（中央）':>16}{'先まで見えた':>12}")
+    print("    割合の分母 … 見えた大きな減配は数え、最後まで見えずに減配も見えなかった銘柄×月（上場廃止・データの欠け）は数えない（「追えず」）")
+    print(f"    {'集まり':<22}{'銘柄×月':>8}{'社数':>6}{'大きな減配':>10}{'減配10％以上':>12}{'大きな減配の社数':>14}{'件数':>6}{'株価の変化（中央）':>16}{'先まで見えた':>12}{'追えず':>8}")
     for pn_, pm_ in per.items():
         print(f"    〈{pn_}〉")
         rows_ = [("組の中で利回りが高い側1/3", pm_ & (p["_rk"] > 2 / 3)), ("組の中で真ん中1/3", pm_ & (p["_rk"] > 1 / 3) & (p["_rk"] <= 2 / 3)),
@@ -11344,7 +11407,12 @@ def long_note_yield_diag(panel: pd.DataFrame, spans, horizon: int = 24) -> dict:
         if "tier_pit_grow" in p.columns:
             rows_ += [("組S（その月末の情報）", pm_ & (p["tier_pit_grow"] == "S")), ("組A（その月末の情報）", pm_ & (p["tier_pit_grow"] == "A")),
                       ("組B（その月末の情報）", pm_ & (p["tier_pit_grow"] == "B"))]
-        rows_ += [("候補全体", pm_), ("8条件で落ちた（利回り3％以上）", pm_)]
+        rows_ += [("候補全体", pm_),
+                  ("通った（配当の記録10期以上）", pm_ & (hn_ >= 10)),
+                  ("通った（配当の記録3〜9期）", pm_ & (hn_ >= 3) & (hn_ < 10)),
+                  ("通った（3期未満・判定なしで通過）", pm_ & ~(hn_ >= 3)),
+                  ("通った（3期以上で判定）", pm_ & (hn_ >= 3)),
+                  ("8条件で落ちた（利回り3％以上）", pm_)]
         out[pn_] = {}
         for nm_, mk_ in rows_:
             s_ = summ(mk_.to_numpy() if hasattr(mk_, "to_numpy") else mk_,
@@ -11354,8 +11422,10 @@ def long_note_yield_diag(panel: pd.DataFrame, spans, horizon: int = 24) -> dict:
                 print(f"      {nm_:<22}… なし")
                 continue
             pc_ = f"{s_['pchg']:>+15.1f}％" if s_['pchg'] == s_['pchg'] else f"{'—':>16}"
-            print(f"      {nm_:<22}{s_['n']:>8,}{s_['co']:>6}{s_['big']:>9.1f}％{s_['cut']:>11.1f}％{s_['co_big']:>13}社"
-                  f"{pc_}{s_['full']:>11.0f}％")
+            bg_ = f"{s_['big']:>9.1f}％" if s_['big'] == s_['big'] else f"{'—':>10}"
+            ct_ = f"{s_['cut']:>11.1f}％" if s_['cut'] == s_['cut'] else f"{'—':>12}"
+            print(f"      {nm_:<22}{s_['n']:>8,}{s_['co']:>6}{bg_}{ct_}{s_['co_big']:>13}社{s_['ev_big']:>6}"
+                  f"{pc_}{s_['full']:>11.0f}％{s_['lost']:>7.0f}％")
     # 判定（先に決めたこと）：一度も見ていない期間で、高い側1/3 の大きな減配の割合が、低い側1/3 の2倍以上かつ3pt 以上
     res = {"verdict": "数えられない"}
     o_ = out.get("一度も見ていない期間", {})
@@ -11372,7 +11442,7 @@ def long_note_yield_diag(panel: pd.DataFrame, spans, horizon: int = 24) -> dict:
               + (f"（差 {res['diff']:+.1f}pt・{res['ratio']:.1f}倍）" if "diff" in res else "") + f" → {res['verdict']}")
     # B2 の判定（先に決めたこと）：一度も見ていない期間で、8条件で落ちた株の大きな減配の割合が、通った株（候補全体）の
     #   1.5倍以上かつ2pt 以上高い → 「8条件で減配しにくい会社を選ぶ」は20年分でも成り立つ ／ 通った株の方が高いか同じ → 成り立たない
-    pa_, fa_ = o_.get("候補全体"), o_.get("8条件で落ちた（利回り3％以上）")
+    pa_, fa_ = (o_.get("通った（3期以上で判定）") or o_.get("候補全体")), o_.get("8条件で落ちた（利回り3％以上）")
     res["b2"] = "数えられない"
     if pa_ and fa_:
         if min(pa_["co"], fa_["co"]) < 30 or min(pa_["n"], fa_["n"]) < 300:
@@ -11383,7 +11453,34 @@ def long_note_yield_diag(panel: pd.DataFrame, spans, horizon: int = 24) -> dict:
             res["b2"] = "成り立たない"
         else:
             res["b2"] = "はっきりしない"
-        print(f"    B2 の判定 … 8条件で落ちた株 {fa_['big']:.1f}％・通った株 {pa_['big']:.1f}％ → {res['b2']}")
+        print(f"    B2 の判定 … 8条件で落ちた株 {fa_['big']:.1f}％・3期以上で判定して通った株 {pa_['big']:.1f}％ → {res['b2']}"
+              "（差が出ても「8条件が減配を防いだ」とまでは書かない。業種や利回りの違いも混ざる）")
+    # 年ごと（GPT 61通目）：一度も見ていない期間の、年ごとの大きな減配の割合と、配当の記録の長さ（候補のうち3期未満の割合）
+    if "一度も見ていない期間" in per:
+        pm0 = per["一度も見ていない期間"].to_numpy()
+        yrs_ = p["date"].dt.year.to_numpy()
+        hi3 = (p["_rk"] > 2 / 3).to_numpy()
+        lo3 = (p["_rk"] <= 1 / 3).to_numpy()
+        ge3 = (hn_ >= 3).to_numpy()
+        ge10 = (hn_ >= 10).to_numpy()
+        res["by_year"] = {}
+        print("    年ごと（一度も見ていない期間）… 大きな減配の割合：高い側1/3・低い側1/3・候補全体・8条件で落ちた ／ 候補のうち配当の記録が3期未満・10期以上の割合")
+        for yy in sorted(set(yrs_[pm0].tolist())):
+            my = pm0 & (yrs_ == yy)
+
+            def _r(mask_, base_=candm):
+                v_ = p.loc[mask_ & base_, "_big"]
+                return (float(np.nanmean(v_)) * 100 if v_.notna().any() else float("nan")), int(v_.notna().sum())
+            a1, n1 = _r(my & hi3)
+            a2, n2 = _r(my & lo3)
+            a3, n3 = _r(my)
+            a4, n4 = _r(my, failm)
+            nc_ = int((my & candm).sum())
+            sh3 = (1.0 - (my & candm & ge3).sum() / nc_) * 100 if nc_ else float("nan")
+            sh10 = ((my & candm & ge10).sum() / nc_) * 100 if nc_ else float("nan")
+            res["by_year"][int(yy)] = {"hi": a1, "lo": a2, "all": a3, "fail": a4, "short": sh3, "long": sh10, "n": nc_}
+            f_ = lambda v_: f"{v_:5.1f}％" if v_ == v_ else "   —  "
+            print(f"      {yy} … {f_(a1)}・{f_(a2)}・{f_(a3)}・{f_(a4)} ／ 3期未満 {f_(sh3)}・10期以上 {f_(sh10)}（候補の銘柄×月 {nc_:,}）")
     res["table"] = out
     LN_DIAG.update(res)
     try:
@@ -11485,15 +11582,288 @@ def long_note_special_diag(store: dict, panel: pd.DataFrame, spans, since: str =
     by_y = df.assign(y=df["date"].dt.year).groupby("y").agg(件=("code", "size"), 記念特別あり=("flag", lambda s_: int((s_ == True).sum())))
     print("    年ごと（件・前の期に記念・特別あり）： " + " ／ ".join(f"{int(k)} {int(r['件'])}・{int(r['記念特別あり'])}" for k, r in by_y.iterrows()))
     res.update({"known": int(len(known_)), "flagged": int(len(fl_)), "share": share_, "per_year": len(fl_) / yrs_})
-    # 先に決めた使い方：前の期に記念・特別配当があった出来事が、数えられた出来事の10％以上か、1年あたり1件以上 → 規則を直す案
-    res["verdict"] = ("決まりを直す" if (len(known_) >= 10 and (share_ >= 10.0 or len(fl_) / yrs_ >= 1.0))
-                      else "注意書き" if len(known_) >= 10 else "数が少なく決められない")
+    # 先に決めた使い方（計画の追記2。GPT 61通目で「多ければ普通配当で比べるに直す」は取り消し）：決まりは変えない（初版は総配当のまま）。
+    #   本文に注意を1行。割合で書き方だけ決める：5％未満「まれに」・5〜15％「ときどき」・15％超「よく」（15％超ならワタナベさんと相談）
+    if len(known_) < 10:
+        res["verdict"] = "数が少なく決められない"
+    else:
+        res["verdict"] = "まれに" if share_ < 5.0 else ("ときどき" if share_ <= 15.0 else "よく")
     print(f"    B3 の判定 … {res['verdict']}")
     try:
         df.to_csv(OUTDIR / "long_note_special_diag.csv", index=False, encoding="utf-8-sig")
     except Exception as e_:
         log.warning("B3 の明細を書き出せませんでした: %s", e_)
     return res
+
+
+def _run_len(flags) -> int:
+    """True が続いた最長の月数。"""
+    return _run_at(flags)[0]
+
+
+def _run_at(flags) -> tuple:
+    """True が続いた最長の月数と、その始まりの位置（なければ -1）。"""
+    best = cur = 0
+    at = st = -1
+    for i_, f_ in enumerate(flags):
+        if f_:
+            if cur == 0:
+                st = i_
+            cur += 1
+            if cur > best:
+                best, at = cur, st
+        else:
+            cur = 0
+    return best, at
+
+
+MOVES18_FROM = "2012-01-01"     # L の線を「配当の記録がそろってから」でも見る（2008〜2011年はデータの始まりの都合で記録が3期に届かない）
+
+
+def _moves18(r_: dict, max_names: int) -> dict:
+    """L の線（計画 long_note_plan_2026-12-17 の追記2・追記3）に使う動き。月末ごとの記録（simulate の m_*）から出す。
+    新しく買えない月 … 新しく買った社がなく、持っている社数が上限より少なく、株の外のお金が組Bの1社分（資産の1/22.5）以上ある月。
+    どの値も、全体と、MOVES18_FROM からの2通り（名前の末尾 _12）。"""
+    out = {}
+    try:
+        c_ = r_["curve"]
+        d_ = r_.get("diag", {})
+        if c_.empty or not d_.get("m_open"):
+            return out
+        dt_ = pd.to_datetime(c_["date"]).to_numpy()
+        etf_ = np.asarray(d_.get("m_etf", []), dtype=float)
+        idle_ = np.asarray(d_.get("m_idle", []), dtype=float)
+        op_ = np.asarray(d_.get("m_open", []), dtype=float)
+        nm_ = np.asarray(d_.get("m_names", []), dtype=float)
+        n_ = min(len(dt_), len(etf_), len(idle_), len(op_), len(nm_))
+        if n_ == 0:
+            return out
+        dt_, etf_, idle_, op_, nm_ = dt_[:n_], etf_[:n_], idle_[:n_], op_[:n_], nm_[:n_]
+        new_ = np.diff(np.r_[0.0, op_])
+        nobuy_ = (new_ <= 0) & (nm_ < max_names) & (idle_ >= 1.0 / 22.5)
+        for suf_, m_ in (("", np.ones(n_, dtype=bool)), ("_12", dt_ >= np.datetime64(MOVES18_FROM))):
+            if not m_.any():
+                continue
+            e_ = etf_[m_]
+            out["m1306平均" + suf_] = float(np.nanmean(e_)) * 100 if np.isfinite(e_).any() else float("nan")
+            out["m1306最大" + suf_] = float(np.nanmax(e_)) * 100 if np.isfinite(e_).any() else float("nan")
+            d_m_ = dt_[m_]
+            r50_, a50_ = _run_at(np.nan_to_num(e_, nan=0.0) > 0.5)
+            rnb_, anb_ = _run_at(nobuy_[m_])
+            out["m1306半分超の最長" + suf_] = r50_
+            out["m1306半分超の始まり" + suf_] = str(pd.Timestamp(d_m_[a50_]).date()) if a50_ >= 0 else ""
+            out["m買えない最長" + suf_] = rnb_
+            out["m買えない始まり" + suf_] = str(pd.Timestamp(d_m_[anb_]).date()) if anb_ >= 0 else ""
+            out["m銘柄数" + suf_] = float(np.mean(nm_[m_]))
+            # 1社のいちばん大きい割合（max_w は持ち株がある月だけ。全体のみ）
+        if d_.get("max_w"):
+            out["m1社の最大"] = float(max(d_["max_w"])) * 100
+        if d_.get("m_held"):
+            out["m予想なしの持ち株"] = d_.get("m_fcund", 0) / d_["m_held"] * 100
+    except Exception as e_:
+        log.warning("L の動きを数えられませんでした: %s", e_)
+    return out
+
+
+LN_SPLIT_TOL = 0.05       # D：財務の年間配当と配当金情報の合計の差が ±5％以内なら「合う」
+
+
+def long_note_split_check(store: dict, since: str = "2013-03-01") -> dict:
+    """D（計画の追記2「計算の実行で確かめる」）：分割・併合のあった会社で、財務の年間配当（分割の基準を直したもの。パネルと同じ計算）と、
+    配当金情報の1株配当の合計（権利落ち日以降の分割の係数で、いまの株数の基準に直したもの）が、同じ通期で合うか。数えるだけ。
+    分割の近く … 通期の末の400日前〜60日後に分割・併合があった期。基準のずれ … 比が分割の係数（か逆数）の ±5％に入る"""
+    divs_all = store.get("lab14_divs") or {}
+    res = {"verdict": "数えられない"}
+    if not divs_all:
+        print("    配当金情報がありません。分割の照合はできません")
+        return res
+    rows = []
+    for code, q_ in (store.get("quotes") or {}).items():
+        px_ = quotes_to_df(q_)
+        if px_.empty:
+            continue
+        sp_ = px_[px_["adj"].replace(0, 1.0) != 1.0]
+        if sp_.empty:
+            continue
+        recs_ = lab14_parse_divs(divs_all.get(code))
+        if not recs_:
+            continue
+        ft_ = lab16_with_fix(lambda st_=store["stmts"].get(code, []), p_=px_: fund_timeline(st_, p_))
+        if ft_.empty or "fy" not in ft_.columns or "divann" not in ft_.columns:
+            continue
+        ad_ = lab14_adj_after(q_)
+        spd_ = [(pd.Timestamp(d_), float(a_)) for d_, a_ in zip(sp_["date"], sp_["adj"])]
+        last_ = ft_.dropna(subset=["fy"]).drop_duplicates("fy", keep="last")
+        for _, r_ in last_.iterrows():
+            try:
+                fe_ = pd.Timestamp(str(r_["fy"])[:10])
+            except (ValueError, TypeError):
+                continue
+            sd_ = r_.get("divann")
+            if fe_ < pd.Timestamp(since) or sd_ is None or pd.isna(sd_) or float(sd_) <= 0:
+                continue
+            rr_ = [x for x in recs_ if fe_ - pd.Timedelta(days=365) < x["rec"] <= fe_ + pd.Timedelta(days=3)]
+            if not rr_:
+                continue
+            dv_ = 0.0
+            for x in rr_:
+                k_ = (_lab14_factor(ad_, x["ex"], True) if x["ex"] is not None
+                      else _lab14_factor(ad_, x["rec"] - pd.Timedelta(days=7), True))
+                dv_ += x["rate"] * k_
+            if dv_ <= 0:
+                continue
+            near_ = [a_ for d_, a_ in spd_ if fe_ - pd.Timedelta(days=400) <= d_ <= fe_ + pd.Timedelta(days=60)]
+            ratio_ = float(sd_) / dv_
+            basis_ = any(abs(ratio_ / f_ - 1.0) <= LN_SPLIT_TOL or abs(ratio_ * f_ - 1.0) <= LN_SPLIT_TOL
+                         for f_ in near_ if f_ > 0) if near_ else False
+            rows.append({"near": bool(near_), "ok": abs(ratio_ - 1.0) <= LN_SPLIT_TOL, "basis": bool(basis_ and abs(ratio_ - 1.0) > LN_SPLIT_TOL)})
+    if not rows:
+        print("    照合できる期がありません")
+        return res
+    df = pd.DataFrame(rows)
+    for k_, m_ in (("分割の近くの期", df["near"]), ("ほかの期（分割のある会社）", ~df["near"])):
+        d_ = df[m_]
+        if d_.empty:
+            continue
+        print(f"    {k_} … {len(d_):,}期のうち、±5％で合う {d_['ok'].mean() * 100:.1f}％・"
+              f"分割の係数ぶんずれている {d_['basis'].mean() * 100:.1f}％・そのほかのずれ {(~d_['ok'] & ~d_['basis']).mean() * 100:.1f}％")
+    nr_ = df[df["near"]]
+    res.update({"n_near": int(len(nr_)), "ok_near": float(nr_["ok"].mean() * 100) if len(nr_) else float("nan"),
+                "basis_near": float(nr_["basis"].mean() * 100) if len(nr_) else float("nan"),
+                "ok_far": float(df[~df["near"]]["ok"].mean() * 100) if (~df["near"]).any() else float("nan")})
+    # 先に決めた使い方：分割の近くの期で、分割の係数ぶんのずれが5％以上 → ① の判定（10期減配なし）と減配の合図を読む前に、Claude が直し方を確かめる
+    res["verdict"] = ("数が少なく決められない" if len(nr_) < 30 else
+                      "基準のずれがある（① と減配の合図を読む前に確かめる）" if res["basis_near"] >= 5.0 else "合う")
+    print(f"    分割の照合の判定 … {res['verdict']}")
+    return res
+
+
+def long_note_b1_counts(panel: pd.DataFrame, g_o: pd.DataFrame, spans) -> dict:
+    """B1（計画の追記2）：予想の数字を確かめられない会社を見送ると、候補・新しく買えない月・ETF・持ち株がどう変わるか（数えるだけ）。"""
+    os_, _ = spans
+    out = {}
+    p_ = panel
+    if os_:
+        d_ = pd.to_datetime(p_["date"])
+        p_ = p_[(d_ >= min(pd.Timestamp(x.split("〜")[0]) for x in os_)) & (d_ <= pd.Timestamp(LONG_OOS_END))]
+    y_ = pd.to_numeric(p_["yield"], errors="coerce")
+    live_ = p_["in_uni_live"].fillna(False).astype(bool)
+    nmon_ = max(p_["date"].nunique(), 1)
+    line_ = []
+    for k_, col_ in (("M", "screen_pass_np"), ("V2", "screen_v2a"), ("V1＋V2", "screen_v2"), ("L", "screen_l")):
+        if col_ in p_.columns:
+            n_ = float((live_ & p_[col_].fillna(False).astype(bool) & (y_ >= 3.0)).sum() / nmon_)
+            out["cand_" + k_] = n_
+            line_.append(f"{k_} {n_:.1f}社")
+    print("    候補の数（範囲・条件・利回り3％以上。一度も見ていない期間の1か月あたり） … " + "・".join(line_))
+    if "fc_und" in p_.columns and "screen_pass_np" in p_.columns:
+        c_ = live_ & p_["screen_pass_np"].fillna(False).astype(bool) & (y_ >= 3.0)
+        yr_ = pd.to_datetime(p_["date"]).dt.year
+        by_ = p_[c_].groupby(yr_[c_])["fc_und"].mean() * 100
+        if len(by_):
+            print("    M の候補のうち、予想の数字がない割合（年ごと） … " + "・".join(f"{int(a)}年 {b:.1f}％" for a, b in by_.items()))
+            out["und_by_year"] = {int(a): float(b) for a, b in by_.items()}
+    if g_o is not None and not g_o.empty and "m銘柄数" in g_o.columns:
+        for k_, n_ in (("M", "au_m"), ("V2", "au_v2")):
+            g_ = g_o[(g_o["ルール"] == VARIANTS[n_]["label"]) & (pd.to_numeric(g_o["資金投入"], errors="coerce") == 0)]
+            if g_.empty:
+                continue
+            gv_ = lambda c2_, how_="mean": (float(getattr(pd.to_numeric(g_[c2_], errors="coerce").dropna(), how_)())
+                                            if c2_ in g_.columns and pd.to_numeric(g_[c2_], errors="coerce").notna().any() else float("nan"))
+            out[k_] = {"names": gv_("m銘柄数"), "etf": gv_("m1306平均"), "nobuy": gv_("m買えない最長", "max"),
+                       "nobuy12": gv_("m買えない最長_12", "max"), "fcund": gv_("m予想なしの持ち株")}
+            o_ = out[k_]
+            print(f"    {k_}（資金投入は一括） … 銘柄数 {o_['names']:.1f}・ETF 平均 {o_['etf']:.1f}％・新しく買えない最長 {o_['nobuy']:.0f}か月"
+                  f"（2012年から {o_['nobuy12']:.0f}か月）・持ち株のうち予想の数字がない割合 {o_['fcund']:.1f}％")
+    return out
+
+
+def long_note_moves(g_o: pd.DataFrame) -> dict:
+    """L の動き（資金投入が一括の行・一度も見ていない期間の窓）。平均は窓の平均、最長・最大は窓の中でいちばん大きい値。"""
+    out = {}
+    if g_o is None or g_o.empty or "ルール" not in g_o.columns:
+        return out
+    print("    動き（資金投入は一括・一度も見ていない期間の窓。左が全体、右が2012年から）")
+    print(f"    {'形':<26}{'銘柄数':>12}{'ETF 平均':>14}{'ETF 最大':>14}{'ETF 50％超の最長':>18}{'買えない最長':>16}{'1社の最大':>10}{'緊急売り/年':>11}")
+    for k_, n_, sh_ in LN_L3_ROWS:
+        g_ = g_o[(g_o["ルール"] == VARIANTS[n_]["label"]) & (pd.to_numeric(g_o["資金投入"], errors="coerce") == 0)]
+        if g_.empty or "m銘柄数" not in g_.columns:
+            print(f"    {(k_ + ' ' + sh_):<26}… 結果なし")
+            continue
+
+        def _c(col_, how_):
+            v_ = pd.to_numeric(g_[col_], errors="coerce") if col_ in g_.columns else pd.Series(dtype=float)
+            v_ = v_.dropna()
+            if v_.empty:
+                return float("nan")
+            return float(v_.mean() if how_ == "mean" else v_.max())
+        m_ = {"names": (_c("m銘柄数", "mean"), _c("m銘柄数_12", "mean")),
+              "etf": (_c("m1306平均", "mean"), _c("m1306平均_12", "mean")),
+              "etf_max": (_c("m1306最大", "max"), _c("m1306最大_12", "max")),
+              "etf50": (_c("m1306半分超の最長", "max"), _c("m1306半分超の最長_12", "max")),
+              "nobuy": (_c("m買えない最長", "max"), _c("m買えない最長_12", "max")),
+              "w_max": _c("m1社の最大", "max")}
+        for key_, col_, at_ in (("etf50_at", "m1306半分超の最長_12", "m1306半分超の始まり_12"),
+                                ("nobuy_at", "m買えない最長_12", "m買えない始まり_12")):
+            if col_ in g_.columns and at_ in g_.columns and pd.to_numeric(g_[col_], errors="coerce").notna().any():
+                m_[key_] = str(g_.loc[pd.to_numeric(g_[col_], errors="coerce").idxmax(), at_])
+        try:
+            yrs_ = g_["期間"].map(lambda s_: max((pd.Timestamp(s_.split("〜")[1]) - pd.Timestamp(s_.split("〜")[0])).days / 365.25, 0.5))
+            m_["emg"] = float((pd.to_numeric(g_["緊急売り"], errors="coerce") / yrs_).mean())
+        except Exception:
+            m_["emg"] = float("nan")
+        out[k_] = m_
+        f_ = lambda a_, d_=1: "—" if a_ != a_ else f"{a_:.{d_}f}"
+        print(f"    {(k_ + ' ' + sh_):<26}{f_(m_['names'][0]):>6}・{f_(m_['names'][1]):<5}{f_(m_['etf'][0]):>7}％・{f_(m_['etf'][1])}％"
+              f"{f_(m_['etf_max'][0], 0):>8}％・{f_(m_['etf_max'][1], 0)}％{f_(m_['etf50'][0], 0):>9}か月・{f_(m_['etf50'][1], 0)}か月"
+              f"{f_(m_['nobuy'][0], 0):>8}か月・{f_(m_['nobuy'][1], 0)}か月{f_(m_['w_max']):>8}％{f_(m_['emg'], 2):>9}回")
+    return out
+
+
+def long_note_l_lines(rl: dict, mv: dict) -> list:
+    """L の線（計画の追記2・追記3。結果を見る前に決めたもの）。線は 2012年からの値で判定し、全体の値は参考に添える。"""
+    out = []
+    l_, lh_ = rl.get("L"), rl.get("L_h")
+    if l_ and lh_:
+        if l_["ok"]:
+            out.append("L 多少の差 … L − M_g は「多少の差」を通った → 発売する読者版の決まりのままでよい")
+        elif lh_["ok"]:
+            out.append("L 多少の差 … L は通らず、L_h は通った → 差の多くは「配当の記録3期未満は見送る」（主に2008〜2011年のデータの始まりの都合）。"
+                       "計算の誤りを探したうえで、決まりは変えない。本文には書かない（読者のデータでは、記録が3期に届かないのは上場して日が浅い会社などに限られる）")
+        else:
+            out.append("L 多少の差 … L も L_h も通らなかった → まず計算の誤りや本文とコードのずれを探す。誤りでなければ、決まりは変えず、本文で弱点として書く"
+                       "（成績を上げるために条件をゆるめない）")
+    else:
+        out.append("L 多少の差 … 結果がそろっていない → 決められない")
+    for k_ in ("L3", "L3o"):
+        m_ = mv.get(k_)
+        if k_ == "L3" and mv.get("L") and mv.get("L_h"):
+            out.append("L と L_h（1,000万円）の ETF 50％超の最長 … 全体 L {:.0f}か月・L_h {:.0f}か月 ／ 2012年から L {:.0f}か月・L_h {:.0f}か月".format(
+                mv["L"]["etf50"][0], mv["L_h"]["etf50"][0], mv["L"]["etf50"][1], mv["L_h"]["etf50"][1]))
+        if not m_:
+            out.append(f"{k_} … 結果なし")
+            continue
+        e50_all, e50 = m_["etf50"]
+        nb_all, nb = m_["nobuy"]
+        # 2012年より前だけで続いたときは、L と L_h（どちらも1,000万円）で分ける：L_h でも12か月以上なら市況、L_h は12か月未満なら記録の決まり（データの都合）
+        lh_e50 = (mv.get("L_h") or {}).get("etf50", (float("nan"), float("nan")))[0]
+        pre_ = ""
+        if e50_all == e50_all and e50_all >= 12 and not (e50 == e50 and e50 >= 12):
+            pre_ = ("（2012年より前に続いた時期がある。L_h でも12か月以上続いたので、記録の決まりではなく市況（リーマン・ショックのあとなど）"
+                    "→ 本文に「暴落のあとなどは、半分以上が ETF になる時期がありうる」と書く）" if lh_e50 == lh_e50 and lh_e50 >= 12 else
+                    "（2012年より前に続いた時期がある。L_h では12か月未満なので、記録3期未満の見送り＝データの始まりの都合 → 本文には書かない）")
+        out.append(f"{k_} ETF … " + (f"2012年からでも、半分以上が ETF の月が12か月以上続いた（{m_.get('etf50_at', '')}から）→ 本文に「時期によっては半分以上が ETF になる」と書く"
+                                    if e50 == e50 and e50 >= 12 else
+                                    "2012年からは、半分以上が ETF の月が12か月以上続く時期はなかった" + pre_))
+        out.append(f"{k_} 1社の割合 … " + (f"いちばん大きいときで {m_['w_max']:.1f}％（15％超）→ 本文の集中の弱点に、ここまで大きくなりうると書く"
+                                         if m_["w_max"] == m_["w_max"] and m_["w_max"] > 15 else
+                                         f"いちばん大きいときで {m_['w_max']:.1f}％（15％以下）"))
+        out.append(f"{k_} 新しく買えない月 … " + (f"2012年からでも {nb:.0f}か月続いた時期がある（{m_.get('nobuy_at', '')}から）→ 本文にその時期と理由を書く"
+                                            if nb == nb and nb >= 12 else
+                                            "2012年からは、12か月以上続く時期はなかった"
+                                            + (f"（2012年より前に {nb_all:.0f}か月続いた時期がある。上の ETF と同じ見方で、L_h でも続いたかを明細で確かめる）"
+                                               if nb_all == nb_all and nb_all >= 12 else "")))
+    return out
 
 
 def long_note_report(gf: pd.DataFrame, cond_cols: list, spans, panel: pd.DataFrame, store: dict | None = None) -> dict:
@@ -11508,6 +11878,14 @@ def long_note_report(gf: pd.DataFrame, cond_cols: list, spans, panel: pd.DataFra
     for e_ in LN_EXPECT:
         print("    " + e_)
     res = {}
+    # ── D. データの照合（結果より先に出す）──（2026年12月18日。計画の追記2「計算の実行で確かめる」）
+    print("\n  ■ D. データの照合（結果を読む前に）")
+    try:
+        if store:
+            long_fetch_audit(store)
+            res["split"] = long_note_split_check(store)
+    except Exception as e_:
+        log.exception("D を出せませんでした: %s", e_)
     g_o = gf[gf["期間"].isin(os_)]
     g_r = gf[gf["期間"].isin(rs_)]
     if g_o.empty:
@@ -11633,11 +12011,27 @@ def long_note_report(gf: pd.DataFrame, cond_cols: list, spans, panel: pd.DataFra
     rb1 = {k_: pair(k_, n_, b_) for k_, n_, sh_, b_ in LN_V2_ROWS}
     res["v2"] = rb1
     try:
+        res["b1_counts"] = long_note_b1_counts(panel, g_o, spans)
+    except Exception as e_:
+        log.exception("B1 の数を出せませんでした: %s", e_)
+    try:
         _si = globals().get("SPEC2_INFO") or {}
         if isinstance(_si, dict) and _si:
             print("    （候補のうち予想が未定の割合などの内訳は、ログの「仕様 v2」の行にあります）")
     except Exception:
         pass
+
+    # ── L. 発売する読者版の通し ──（2026年12月18日。計画の追記3）
+    print("\n  ■ L. 発売する読者版の通し（成績の上積みは探さない。見るのは M_g との差と動き）")
+    print("    2008〜2011年は、データの始まり（2008年）の都合で、配当の記録が3期に届かない会社が多い。L はその時期に買える会社が少ない。"
+          "この時期の L は、8条件の効き目を確かめたものとは扱わない（L_h で、その決まりの影響を分ける）。線は2012年からの値で判定する")
+    print(hdr)
+    for k_, n_, sh_, b_ in LN_L_ROWS:
+        stat_line(k_, n_, sh_)
+    print(hdr2)
+    rl = {k_: pair(k_, n_, b_) for k_, n_, sh_, b_ in LN_L_ROWS}
+    res["l"] = rl
+    res["l_moves"] = long_note_moves(g_o)
 
     # ── B3. 記念・特別配当のあとの「見かけの減配」──
     print("\n  ■ B3. 記念・特別配当がなくなった年の「見かけの減配」（2014年6月以降。配当金情報で数える）")
@@ -11686,9 +12080,14 @@ def long_note_report(gf: pd.DataFrame, cond_cols: list, spans, panel: pd.DataFra
     print("    B2 8条件の効き目 … " + {"成り立つ": "8条件で落ちた株の方が、そのあと大きく減配しやすかった → note の「配当が減りにくい会社を選ぶ」はそのまま",
                                     "成り立たない": "通った株の方が減配しやすいか同じ → note の書き方を弱める（「減配の記録や財務の目安で、無理のない会社に絞る」まで）",
                                     "はっきりしない": "差はあるが小さい → note の書き方は控えめにする（「減りにくい」と言い切らない）"}.get(b2_, b2_))
+    for ln_ in long_note_l_lines(res.get("l") or {}, res.get("l_moves") or {}):
+        print("    " + ln_)
     b3_ = (res.get("b3") or {}).get("verdict", "数えられない")
-    print("    B3 記念・特別配当 … " + {"決まりを直す": "前の期に記念・特別配当があった減配が多い → note とキットの売る合図を「記念・特別を除いた普通配当で比べる」に直す案を出す",
-                                     "注意書き": "多くはない → note に「前の期に記念・特別配当があった会社は、決算短信の注記で普通配当を確かめる」注意書きを足す"}.get(b3_, b3_))
+    _b3w = "本文の注意の1行に「{}」と書く（売る合図は総配当のまま。決まりは変えない）"
+    print("    B3 記念・特別配当 … " + {"まれに": _b3w.format("まれに、前の期の記念・特別配当がなくなっただけで合図が出ることがある"),
+                                     "ときどき": _b3w.format("ときどき、前の期の記念・特別配当がなくなっただけで合図が出ることがある"),
+                                     "よく": _b3w.format("よく、前の期の記念・特別配当がなくなっただけで合図が出る") + "。15％を超えたので、書き方をワタナベさんと相談する"
+                                     }.get(b3_, b3_))
     globals()["LN_RESULT"] = res
     return res
 
@@ -11995,6 +12394,11 @@ def add_spec2_columns(store: dict, panel: pd.DataFrame) -> pd.DataFrame:
     p["screen_v2b"] = base & ~miss
     p["screen_v2a"] = base & ~und
     p["screen_v2"] = base & ~miss & ~und
+    # 2026年12月18日（long_note の L）：発売する読者版の条件。V1・V2 に加えて、①を判定できない（配当の記録が3期未満）会社は見送る
+    #   （本文・キットと同じ。GPT 65通目。本番と M は通過のまま）。②〜④の記録不足は、多くが開示のない項目（銀行の営業利益など）なので見ない
+    okd_ = (pd.to_numeric(p["ok_div"], errors="coerce").notna().to_numpy() if "ok_div" in p.columns
+            else np.zeros(n, dtype=bool))
+    p["screen_l"] = base & ~miss & ~und & okd_
     live = p["in_uni_live"].astype(bool).to_numpy() if "in_uni_live" in p.columns else np.ones(n, dtype=bool)
     scale = p["scale_pit"].fillna("").astype(str) if "scale_pit" in p.columns else pd.Series("", index=p.index)
     lead2 = scale.isin({"TOPIX Core30", "TOPIX Large70"}).to_numpy() & live
@@ -23372,6 +23776,12 @@ def main() -> int:
                         if _ck is not None and _ckey in _ck["grid"]:
                             rows_.extend(_ck["grid"][_ckey])          # 前回の実行で計算が済んだ（条件 × ルール）
                             continue
+                        _gr18 = VARIANTS[n_].get("grid_ramps")
+                        if _gr18 is not None and rp not in _gr18:
+                            # 2026年12月18日（long_note の L3）：動きを見るだけの形は、決めた資金投入のときだけ回す
+                            if _ck is not None:
+                                _ck["grid"][_ckey] = []
+                            continue
                         if _long_stop(f"総当たり {done}/{total}条件まで"):
                             return EXIT_UNFINISHED
                         _n0 = len(rows_)
@@ -23447,7 +23857,7 @@ def main() -> int:
                                 "売り/年": _n_sell / _yrs,
                                 "買い/年": _b_yr,
                                 # 受け取った配当（税引き後）の、元本に対する1年あたりの％（2026年11月13日に追加）
-                                "受取配当": d_.get("dividend", 0.0) / float(args.capital) / _yrs * 100.0,
+                                "受取配当": d_.get("dividend", 0.0) / float(r_.get("capital") or args.capital) / _yrs * 100.0,
                                 "平均保有銘柄": m_.get("平均保有銘柄", float("nan")),
                                 # 2026年11月14日：1306 に置いていた割合（月末の平均。最初の12か月を除く）・全額を株にの買い増しの回数・待った回数
                                 "1306比率": (float(np.mean(d_["etf_share"][12:])) * 100.0
@@ -23476,7 +23886,9 @@ def main() -> int:
                                 "n売_無配": d_.get("note_x_zero", 0), "n12月": d_.get("note_trims", 0),
                                 "n増し見送り": d_.get("note_topup_skip", 0), "n飛ばし_100株": d_.get("note_skip_lot", 0),
                                 "n飛ばし_現金": d_.get("note_skip_cash", 0), "n口いっぱい": d_.get("note_units_full", 0),
-                                "売買のあった月": _m_act})
+                                "売買のあった月": _m_act,
+                                # 2026年12月18日（long_note の L の線）：ETF の割合・新しく買えない月・銘柄数（全体と2012年から）
+                                **_moves18(r_, mx_)})
                             if ((a, b) == (d0_, d1_) and rp == min(ramps) and lb_ == lbs_[0]
                                     and mx_ == mxs_[0] and my == mys[0]):
                                 if VARIANTS[n_].get("stop_loss"):
