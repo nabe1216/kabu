@@ -427,5 +427,18 @@
    "price_date": "2026-12-18",
    "decided_from": "2026-12-17"
   }
+ },
+ {
+  "run_id": "50337766436",
+  "event": "schedule",
+  "started_at": "2026-12-19T02:16:37+09:00",
+  "basis": "確報予定時刻後",
+  "generated_at": "2026-12-19T03:14:07.922852+09:00",
+  "price_date": "2026-12-18",
+  "judged_saved_at": "2026-12-19T03:14:09+09:00",
+  "processed": {
+   "price_date": "2026-12-18",
+   "decided_from": "2026-12-17"
+  }
  }
 ]
