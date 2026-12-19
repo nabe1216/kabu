@@ -9,6 +9,9 @@ name: long-cleanup
 #   選べるもの（11月5日に追加） … wide-lab の9年分のキャッシュ（wide-lab-cache-v1-…）。中身はスタンダードでも取れる期間だが、
 #     2回目のプレミアムの期間中（11月4日）に取ったもの。消すかどうかはワタナベさんが決める（2つめの欄に「消す」と入れたときだけ消す）
 # 動かし方 … Actions → long-cleanup → Run workflow → 確認の欄に「消す」と入れて実行
+# 2026年12月19日：J-Quants の代表の了解のもと、20年分は検証用に残すことになった（ワタナベさんの指示）。
+#   .github/long_cache_expected（残しておく約束の印）があるあいだは、これを動かしても何も消さずに止まる。
+#   非公開の控え（long-vault の下書きのリリース）は、ここでは消さない。
 on:
   workflow_dispatch:
     inputs:
@@ -23,12 +26,27 @@ on:
 
 permissions:
   actions: write
+  contents: read     # 残しておく約束の印を見るため
 
 jobs:
   cleanup:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: 残しておく約束の印を取り出す
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            .github/long_cache_expected
+          sparse-checkout-cone-mode: false
+
+      - name: 残しておく約束の間は消さない
+        run: |
+          if [ -f .github/long_cache_expected ]; then
+            echo "::error::20年分は残しておく約束です（.github/long_cache_expected があります）。何も消していません。"
+            exit 1
+          fi
+
       - name: 確認
         run: |
           if [ "${{ github.event.inputs.confirm }}" != "消す" ]; then

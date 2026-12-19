@@ -1,0 +1,79 @@
+name: long-vault
+
+# 20年分（J-Quants プレミアムで取ったデータ）の「非公開の控え」を置く・戻す（2026年12月19日に追加）。
+#
+# GitHub のキャッシュは一時置き場なので、消えても戻せるように、このリポジトリの「下書きのリリース」にも控えを置く。
+#   下書きは、持ち主（書き込みの権限がある人）にしか見えない。期限で消えることもない。
+#   このリリースは絶対に公開（Publish release）しない。中身は .github/scripts/long_vault.sh の説明を見ること。
+# J-Quants の代表から、プランを下げたあとも検証に使ってよいと文面で了解済み（2026年11月14日）。ワタナベさんの指示で保管する（12月19日）。
+#
+# 動かし方（Actions → long-vault → Run workflow）
+#   しまう … いまのキャッシュの20年分を、控えに置く（新しい2つだけ残す）
+#   戻す   … 控えのいちばん新しいものを、キャッシュに戻す（キャッシュから消えたとき）
+#   試す   … 小さな作り物のファイルで、置く・戻すを試す（J-Quants のデータは使わない。最後に消す）
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "しまう／戻す／試す"
+        required: true
+        default: "しまう"
+
+permissions:
+  contents: write     # 下書きのリリースを作る・読むため（下書きは書き込みの権限がないと見えない）
+  actions: read
+
+jobs:
+  vault:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            .github/scripts
+          sparse-checkout-cone-mode: false
+
+      - name: 入力を確かめる
+        run: |
+          case "${{ github.event.inputs.mode }}" in
+            しまう|戻す|試す) echo "「${{ github.event.inputs.mode }}」を行います。" ;;
+            *) echo "::error::mode には「しまう」「戻す」「試す」のどれかを入れてください。"; exit 1 ;;
+          esac
+
+      - name: 試す（作り物のファイルで）
+        if: ${{ github.event.inputs.mode == '試す' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/long_vault.sh selftest
+
+      - name: 20年分のキャッシュを読み込む
+        if: ${{ github.event.inputs.mode == 'しまう' }}
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: data/yield_backtest_long.pkl
+          key: yield-backtest-long-v1-
+          restore-keys: |
+            yield-backtest-long-v1-
+
+      - name: 控えに置く
+        if: ${{ github.event.inputs.mode == 'しまう' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "キャッシュ：${{ steps.cache.outputs.cache-matched-key }}（$(du -h data/yield_backtest_long.pkl 2>/dev/null | cut -f1)）"
+          bash .github/scripts/long_vault.sh put data/yield_backtest_long.pkl
+
+      - name: 控えから戻す
+        if: ${{ github.event.inputs.mode == '戻す' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/long_vault.sh get data/yield_backtest_long.pkl
+
+      - name: キャッシュに保存する
+        if: ${{ github.event.inputs.mode == '戻す' }}
+        uses: actions/cache/save@v4
+        with:
+          path: data/yield_backtest_long.pkl
+          key: yield-backtest-long-v1-vault-${{ github.run_id }}
