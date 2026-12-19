@@ -5417,7 +5417,7 @@ def quiz_export(store: dict, panel: pd.DataFrame, out_path) -> dict:
     n_src = {}
     for code, g in by_code.items():
         rows = store["quotes"].get(code)
-        if not rows:
+        if rows is None or len(rows) == 0:     # 2026年12月19日：20年分は株価が詰めた配列なので、len で見る
             continue
         ox = quotes_ohlcv(rows)
         if ox.empty or len(ox) < QUIZ_PAST + QUIZ_SCORE_DAYS + 5:
@@ -16823,20 +16823,28 @@ def au_cutoff(store: dict) -> dict:
     """2026年11月23日（audit_fix2）：株（キャッシュ）と 1306 の最後の日を調べ、観測済みの最後の月末（その次の営業日が両方にある月末）を決める。"""
     last_by = []
     cal = set()
+    # 2026年12月19日：20年分は株価が詰めた配列（compact_quotes）なので、行の形を問わない q_dates で日付を読む
+    def _dates(v):
+        if v is None or len(v) == 0:
+            return []
+        if isinstance(v, np.ndarray):
+            return q_dates(v)
+        return [str(r.get("Date"))[:10] for r in v if isinstance(r, dict) and r.get("Date")]
+
     for code, rows in store.get("quotes", {}).items():
-        if not rows:
+        if rows is None or len(rows) == 0:
             continue
         try:
-            tail = [str(r.get("Date"))[:10] for r in rows[-5:] if isinstance(r, dict) and r.get("Date")]
+            tail = _dates(rows[-5:])
         except Exception:
             tail = []
         if not tail:
             continue
         last_by.append(max(tail))
     # 株の営業日の暦：データのいちばん長い40銘柄の日付を合わせる
-    _long = sorted(((len(v), c) for c, v in store.get("quotes", {}).items() if v), reverse=True)[:40]
+    _long = sorted(((len(v), c) for c, v in store.get("quotes", {}).items() if v is not None and len(v)), reverse=True)[:40]
     for _, c in _long:
-        cal.update(str(r.get("Date"))[:10] for r in store["quotes"][c] if isinstance(r, dict) and r.get("Date"))
+        cal.update(_dates(store["quotes"][c]))
     if not last_by:
         return {}
     ls = pd.Series(pd.to_datetime(last_by))
@@ -17130,7 +17138,7 @@ def _au_explain(sub: pd.DataFrame, runs: dict) -> None:
         # 予想配当の出どころ：A と B の両方の選び方で、この月末までの最後の開示を見る
         st_all = (AU_STORE or {}).get("stmts", {}).get(c_, []) if AU_STORE else []
         qrows = (AU_STORE or {}).get("quotes", {}).get(c_, []) if AU_STORE else []
-        if not st_all or not qrows:
+        if not st_all or qrows is None or len(qrows) == 0:     # 2026年12月19日：20年分は詰めた配列
             print("      （開示の行を読めない）")
             continue
         px = quotes_to_df(qrows)
