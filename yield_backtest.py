@@ -11825,7 +11825,7 @@ def long_note_l_audit(g_o: pd.DataFrame, panel: pd.DataFrame | None = None) -> d
     新しい決まりは試さない。値は清算後年率の差・銘柄数・1306 の割合・見送った社数だけ（J-Quants の値は出さない）。"""
     out = {}
     try:
-        lab_ = {k_: VARIANTS[n_]["label"] for k_, n_ in (("L", "au_l"), ("L_h", "au_lh"), ("M_g", "au_mgrow"))}
+        lab_ = {k_: VARIANTS[n_]["label"] for k_, n_ in (("L", "au_l"), ("L_h", "au_lh"), ("M_g", "au_mgrow"), ("W5_g", "au_w5g"))}
         g_ = g_o[g_o["ルール"].isin(list(lab_.values()))].copy()
         if g_.empty:
             return out
@@ -11875,6 +11875,28 @@ def long_note_l_audit(g_o: pd.DataFrame, panel: pd.DataFrame | None = None) -> d
             print(f"    L のいちばん悪い条件 … {w1_[0]}・投入 {w1_[1]}（{w1_[2]:.2f}pt） ／ L_h のいちばん悪い条件 … {w2_[0]}・投入 {w2_[1]}（{w2_[3]:.2f}pt）"
                   + (" → 同じ条件" if (w1_[0], w1_[1]) == (w2_[0], w2_[1]) else " → 別の条件（別の条件の最悪どうしを引いて、記録不足の影響とは読まない）"))
             out = {"rows": rows_, "worst_l": w1_[:2], "worst_lh": w2_[:2]}
+        # ④ 既にある仕様差を1つずつ（GPT 70通目の④。2026年12月20日）：M_g →（W5）→ W5_g →（データなし・予想なしの見送り）→ L_h →（記録3期未満の見送り）→ L
+        #   どれも既にある形の結果を並べるだけ（新しい形は回さない）。差どうしは影響し合うので、足しても全体の差にぴったりとは限らない
+        if ("_cl", "W5_g") in pv_.columns:
+            print("\n    ④ 既にある仕様差を1つずつ（清算後年率の差・pt）：M_g →① W5（組Sは減益だけでは売らない）→ W5_g →② データなし・予想なしは見送る → L_h →③ 記録3期未満は見送る → L")
+            print(f"    {'期間':<24}{'投入':>4}{'①W5_g−M_g':>12}{'②L_h−W5_g':>12}{'③L−L_h':>10}{'計 L−M_g':>10}")
+            dec_ = []
+            for (p_, r_), row_ in pv_.iterrows():
+                def c_(k_):
+                    try:
+                        x_ = row_[("_cl", k_)]
+                        return float(x_) if x_ == x_ else float("nan")
+                    except Exception:
+                        return float("nan")
+                e1_, e2_, e3_ = c_("W5_g") - c_("M_g"), c_("L_h") - c_("W5_g"), c_("L") - c_("L_h")
+                dec_.append((p_, r_, e1_, e2_, e3_))
+                f_ = lambda a_, d_=2: "  —" if a_ != a_ else f"{a_:+.{d_}f}"
+                print(f"    {str(p_):<24}{str(r_):>4}{f_(e1_):>12}{f_(e2_):>12}{f_(e3_):>10}{f_(e1_ + e2_ + e3_):>10}")
+            if dec_:
+                df_ = pd.DataFrame(dec_, columns=["期間", "投入", "e1", "e2", "e3"])
+                print("    平均 … ①W5 {:+.2f}・②データなし・予想なし {:+.2f}・③記録3期未満 {:+.2f} ／ いちばん悪い … ① {:+.2f}・② {:+.2f}・③ {:+.2f}".format(
+                    df_["e1"].mean(), df_["e2"].mean(), df_["e3"].mean(), df_["e1"].min(), df_["e2"].min(), df_["e3"].min()))
+                out["decomp"] = dec_
     except Exception as e_:
         log.exception("L の誤り探しの表を出せませんでした: %s", e_)
     return out
