@@ -11820,6 +11820,66 @@ def long_note_moves(g_o: pd.DataFrame) -> dict:
     return out
 
 
+def long_note_l_audit(g_o: pd.DataFrame, panel: pd.DataFrame | None = None) -> dict:
+    """2026年12月20日（GPT 70通目の②）：L が「多少の差」を通らなかったので、誤り探しのために条件ごとに並べる。
+    新しい決まりは試さない。値は清算後年率の差・銘柄数・1306 の割合・見送った社数だけ（J-Quants の値は出さない）。"""
+    out = {}
+    try:
+        lab_ = {k_: VARIANTS[n_]["label"] for k_, n_ in (("L", "au_l"), ("L_h", "au_lh"), ("M_g", "au_mgrow"))}
+        g_ = g_o[g_o["ルール"].isin(list(lab_.values()))].copy()
+        if g_.empty:
+            return out
+        inv_ = {v_: k_ for k_, v_ in lab_.items()}
+        g_["形"] = g_["ルール"].map(inv_)
+        key_ = ["期間", "資金投入"]
+        num_ = lambda c_: pd.to_numeric(g_[c_], errors="coerce") if c_ in g_.columns else pd.Series(float("nan"), index=g_.index)
+        g_["_cl"], g_["_nm"], g_["_etf"] = num_("清算後年率"), num_("m銘柄数"), num_("m1306平均")
+        pv_ = g_.pivot_table(index=key_, columns="形", values=["_cl", "_nm", "_etf"], aggfunc="first")
+        # 記録3期未満で見送った社数（その窓の月末ごとの平均）：L_h の候補（screen_v2）に入り、L の候補（screen_l）に入らない、利回り3％以上
+        skip_ = {}
+        if panel is not None and {"screen_l", "screen_v2", "date", "yield"} <= set(panel.columns):
+            in_ = next((c_ for c_ in ("in_uni_live", "in_uni") if c_ in panel.columns), None)
+            m_ = (panel["screen_v2"].fillna(False).astype(bool) & ~panel["screen_l"].fillna(False).astype(bool)
+                  & (pd.to_numeric(panel["yield"], errors="coerce") >= 3.0))
+            if in_:
+                m_ &= panel[in_].fillna(False).astype(bool)
+            cnt_ = panel[m_].groupby("date").size()
+            for p_ in g_["期間"].unique():
+                try:
+                    a_, b_ = [pd.Timestamp(x_) for x_ in str(p_).split("〜")]
+                    d_ = pd.DatetimeIndex(sorted(panel["date"].unique()))
+                    d_ = d_[(d_ >= a_) & (d_ <= b_)]
+                    skip_[p_] = float(cnt_.reindex(d_).fillna(0).mean()) if len(d_) else float("nan")
+                except Exception:
+                    skip_[p_] = float("nan")
+        print("\n  ■ L の誤り探し（GPT 70通目の②。条件ごとに並べる。新しい決まりは試さない）")
+        print("    差は清算後年率の差（pt）。銘柄数・1306 は月末の平均。見送り … 記録3期未満で L だけが見送った候補（月末あたりの社数・利回り3％以上）")
+        print(f"    {'期間':<24}{'投入':>4}{'L−M_g':>8}{'L_h−M_g':>9}{'L_h−L':>8}{'銘柄数 L・L_h・M_g':>20}{'1306 L・L_h・M_g':>22}{'見送り':>7}")
+        rows_ = []
+        for (p_, r_), row_ in pv_.iterrows():
+            def v_(m_, k_):
+                try:
+                    x_ = row_[(m_, k_)]
+                    return float(x_) if x_ == x_ else float("nan")
+                except Exception:
+                    return float("nan")
+            d1_, d2_, d3_ = v_("_cl", "L") - v_("_cl", "M_g"), v_("_cl", "L_h") - v_("_cl", "M_g"), v_("_cl", "L_h") - v_("_cl", "L")
+            rows_.append((p_, r_, d1_, d2_, d3_))
+            f_ = lambda a_, d_=1: "  —" if a_ != a_ else f"{a_:.{d_}f}"
+            print(f"    {str(p_):<24}{f_(pd.to_numeric(r_, errors='coerce'), 0):>4}{f_(d1_, 2):>8}{f_(d2_, 2):>9}{f_(d3_, 2):>8}"
+                  f"{f_(v_('_nm', 'L')):>8}・{f_(v_('_nm', 'L_h'))}・{f_(v_('_nm', 'M_g'))}"
+                  f"{f_(v_('_etf', 'L')):>8}％・{f_(v_('_etf', 'L_h'))}％・{f_(v_('_etf', 'M_g'))}％{f_(skip_.get(p_, float('nan'))):>7}")
+        if rows_:
+            w1_ = min(rows_, key=lambda t_: t_[2] if t_[2] == t_[2] else 1e9)
+            w2_ = min(rows_, key=lambda t_: t_[3] if t_[3] == t_[3] else 1e9)
+            print(f"    L のいちばん悪い条件 … {w1_[0]}・投入 {w1_[1]}（{w1_[2]:.2f}pt） ／ L_h のいちばん悪い条件 … {w2_[0]}・投入 {w2_[1]}（{w2_[3]:.2f}pt）"
+                  + (" → 同じ条件" if (w1_[0], w1_[1]) == (w2_[0], w2_[1]) else " → 別の条件（別の条件の最悪どうしを引いて、記録不足の影響とは読まない）"))
+            out = {"rows": rows_, "worst_l": w1_[:2], "worst_lh": w2_[:2]}
+    except Exception as e_:
+        log.exception("L の誤り探しの表を出せませんでした: %s", e_)
+    return out
+
+
 def long_note_l_lines(rl: dict, mv: dict) -> list:
     """L の線（計画の追記2・追記3。結果を見る前に決めたもの）。線は 2012年からの値で判定し、全体の値は参考に添える。"""
     out = []
@@ -12032,6 +12092,7 @@ def long_note_report(gf: pd.DataFrame, cond_cols: list, spans, panel: pd.DataFra
     rl = {k_: pair(k_, n_, b_) for k_, n_, sh_, b_ in LN_L_ROWS}
     res["l"] = rl
     res["l_moves"] = long_note_moves(g_o)
+    res["l_audit"] = long_note_l_audit(g_o, panel)   # 2026年12月20日（GPT 70通目の②）
 
     # ── B3. 記念・特別配当のあとの「見かけの減配」──
     print("\n  ■ B3. 記念・特別配当がなくなった年の「見かけの減配」（2014年6月以降。配当金情報で数える）")
