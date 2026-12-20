@@ -2564,14 +2564,25 @@ VARIANTS.update({
     "au_l3o": _lab_rule("L3o L を元本300万円・1株単位で（動きを見る）",
                         **dict(_AU_L, capital_fix=3_000_000, grid_ramps=[0], odd_lot=True)),
 })
+# 2026年12月20日（GPT 72通目。計画は long_note_plan の追記4。結果を見る前に書いた）：本文・キットとの仕様差を直した読者版
+#   M_g3 … M_g の組を「同じ33業種で上位3社」だけで（全体の上位30は入れない。本文・キットと同じ）
+#   L_x  … L ＋ 組は M_g3 と同じ ＋ ②〜④の記録3期未満も見送る ＋ 組Sの例外で、営業利益がちょうど0は赤字としない
+VARIANTS.update({
+    "au_mg3": _lab_rule("M_g3 M_g の組を同じ33業種の上位3社だけで（全体の上位30は入れない）", **dict(_AU_M_FULL, tier_col="tier_pit_grow3")),
+    "au_lx": _lab_rule("L_x 読者版を本文・キットにそろえた形（組は33業種の上位3社×増配の実績・②〜④の記録3期未満も見送る）",
+                       **dict(_AU_L, tier_col="tier_pit_grow3", screen_col="screen_lx",
+                              emg_sell={"cut_min": 0.30, "op_hold_tiers": ["S"], "red_lt0": True})),
+})
 LN_L_ROWS = (("L", "au_l", "発売する読者版", "au_mgrow"),
-             ("L_h", "au_lh", "L から記録3期未満の見送りを外す", "au_mgrow"))
+             ("L_h", "au_lh", "L から記録3期未満の見送りを外す", "au_mgrow"),
+             ("L_x", "au_lx", "読者版を本文・キットにそろえた形", "au_mg3"))
 LN_L3_ROWS = (("L3", "au_l3", "300万円・100株単位"), ("L3o", "au_l3o", "300万円・1株単位"), ("L", "au_l", "1,000万円・100株単位（参考）"),
               ("L_h", "au_lh", "L_h・1,000万円（参考）"))
 # 並び：(記号, ルール名, 短い説明, 比べる相手)。nm の先頭は au_mpit（au_m を先頭にすると audit_report が動くため）
-LN_ONLY = "au_mpit,au_m,au_mgrow,au_meq,au_w5,au_w5g,au_v2,au_l,au_lh,au_l3,au_l3o"   # 2026年12月17日夜：A4（hold5 の Y1・Y2・Y5 と _g）は GPT 61通目を受けて外した（計画の追記2）。12月18日：L を足した（追記3）
+LN_ONLY = "au_mpit,au_m,au_mgrow,au_meq,au_w5,au_w5g,au_v2,au_l,au_lh,au_l3,au_l3o,au_mg3,au_lx"   # 2026年12月17日夜：A4（hold5 の Y1・Y2・Y5 と _g）は GPT 61通目を受けて外した（計画の追記2）。12月18日：L を足した（追記3）
 LN_TIER_ROWS = (("M_pit", "au_mpit", "組を業界の上位だけで（S なし）", "au_m"),
                 ("M_g", "au_mgrow", "組をその月末の情報だけで", "au_m"),
+                ("M_g3", "au_mg3", "M_g の業界の上位を33業種の上位3社だけで", "au_m"),
                 ("M_eq", "au_meq", "組の金額を同じに（参考）", "au_m"))
 # 2026年12月17日夜（B1・結果を見る前に足した）：読者向けの「配当の予想が未定は見送る」（仕様 v2 の V2。9年分では通った）
 LN_V2_ROWS = (("V2", "au_v2", "読者向け：配当の予想が未定は見送る", "au_m"),)
@@ -4677,6 +4688,8 @@ def add_pit_tiers(panel: pd.DataFrame) -> pd.DataFrame:
     lead = ((rk_all <= 30) | ((rk_sec <= 3) & (sec != ""))).astype(bool)
     qual = panel["code"].isin(PROGRESSIVE | DOE)
     panel["lead_pit"] = lead.to_numpy()
+    # 2026年12月20日（GPT 72通目）：本文・キットと同じ「同じ33業種で上位3社」だけ（全体の上位30は入れない）。L_x と M_g3 で使う
+    panel["lead_pit3"] = ((rk_sec <= 3) & (sec != "")).astype(bool).to_numpy()
     panel["tier_pit_lead"] = np.where(lead, "A", "B")
     panel["tier_pit_mix"] = np.where(lead & qual, "S", np.where(lead | qual, "A", "B"))
 
@@ -4757,6 +4770,9 @@ def add_grow_tiers(store: dict, panel: pd.DataFrame) -> pd.DataFrame:
     lead = panel["lead_pit"].astype(bool)
     grow = panel["grow_pit"].astype(bool)
     panel["tier_pit_grow"] = np.where(lead & grow, "S", np.where(lead | grow, "A", "B"))
+    if "lead_pit3" in panel.columns:
+        lead3 = panel["lead_pit3"].astype(bool)
+        panel["tier_pit_grow3"] = np.where(lead3 & grow, "S", np.where(lead3 | grow, "A", "B"))
     try:
         n_grow = panel[grow].groupby("date").size()
         share = float(panel.loc[panel.get("screen_pass", pd.Series(True, index=panel.index)).astype(bool), "grow_pit"]
@@ -7090,7 +7106,7 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
                 # 2026年12月12日（hold4_plan）：その組なら、営業利益の減少だけでは売らない（3割以上の減配・赤字転落では売る）
                 if _sell and emg_sell.get("op_hold_tiers") and not emg_sell.get("both") and not _c_ok and _o_ok \
                         and str(row.get("tier", "B")) in set(emg_sell["op_hold_tiers"]) \
-                        and not (_num(_ocv) and float(_ocv) <= -1.0):
+                        and not (_num(_ocv) and (float(_ocv) < -1.0 - 1e-12 if emg_sell.get("red_lt0") else float(_ocv) <= -1.0)):
                     _sell = False
                 if emg_sell.get("always_red") and bool(_opd) and _num(_ocv) and float(_ocv) <= -1.0:
                     _sell = True
@@ -12019,6 +12035,14 @@ def long_note_l_lines(rl: dict, mv: dict) -> list:
                        "（成績を上げるために条件をゆるめない）")
     else:
         out.append("L 多少の差 … 結果がそろっていない → 決められない")
+    # 2026年12月20日（GPT 72通目・計画の追記4）：本文・キットにそろえた L_x。使い方は結果を見る前に決めた
+    lx_ = rl.get("L_x")
+    if lx_:
+        out.append("L_x 多少の差 … " + ("L_x − M_g3 は「多少の差」を通った → 読者版の決まりのままでよい（発売版の近似の検証として記録する）"
+                                       if lx_["ok"] else
+                                       "L_x − M_g3 も通らなかった → 具体的な誤りがなければ、決まりは変えず、本文に仕様の制約として書いて終える"))
+    else:
+        out.append("L_x 多少の差 … 結果がそろっていない → 決められない")
     for k_ in ("L3", "L3o"):
         m_ = mv.get(k_)
         if k_ == "L3" and mv.get("L") and mv.get("L_h"):
@@ -12584,6 +12608,12 @@ def add_spec2_columns(store: dict, panel: pd.DataFrame) -> pd.DataFrame:
     okd_ = (pd.to_numeric(p["ok_div"], errors="coerce").notna().to_numpy() if "ok_div" in p.columns
             else np.zeros(n, dtype=bool))
     p["screen_l"] = base & ~miss & ~und & okd_
+    # 2026年12月20日（GPT 72通目・本文の提案とキットに合わせる）：②〜④も、記録が3期未満なら見送る。
+    #   営業利益を開示しない会社（いちばん新しい営業利益が空欄。銀行など）は、キットと同じく③を見ない
+    def _okc(c_):
+        return (pd.to_numeric(p[c_], errors="coerce").notna().to_numpy() if c_ in p.columns else np.zeros(n, dtype=bool))
+    op_none_ = (pd.to_numeric(p["op"], errors="coerce").isna().to_numpy() if "op" in p.columns else np.zeros(n, dtype=bool))
+    p["screen_lx"] = p["screen_l"].to_numpy() & _okc("ok_sales") & _okc("ok_np") & (_okc("ok_op") | op_none_)
     live = p["in_uni_live"].astype(bool).to_numpy() if "in_uni_live" in p.columns else np.ones(n, dtype=bool)
     scale = p["scale_pit"].fillna("").astype(str) if "scale_pit" in p.columns else pd.Series("", index=p.index)
     lead2 = scale.isin({"TOPIX Core30", "TOPIX Large70"}).to_numpy() & live
