@@ -4696,7 +4696,7 @@ def add_pit_tiers(panel: pd.DataFrame) -> pd.DataFrame:
             late = sorted((now_sa & lead_now) - was_lead - set(PROGRESSIVE | DOE))
             nm_ = first.set_index("code")["name"].to_dict() if "name" in first.columns else {}
             nm_.update(last.set_index("code")["name"].to_dict() if "name" in last.columns else {})
-            ex = "、".join(str(nm_.get(c, c))[:10] for c in late[:8])
+            ex = ""  # 公開のログなので、社名・銘柄コードは出さない（数だけ）
             log.info("  いまは首位級なのに、%s には首位級でなかった銘柄 … %d社%s",
                      str(pd.Timestamp(d0).date())[:7], len(late), f"（例：{ex}）" if ex else "")
             same = (last["tier"] == last["tier_pit_mix"]).mean() * 100 if len(last) else float("nan")
@@ -13726,7 +13726,7 @@ def exempt_report(gf: pd.DataFrame, cond_cols: list, pn: pd.DataFrame) -> dict:
             top = add.groupby("code").size().sort_values(ascending=False).head(8)
             nm_ = add.drop_duplicates("code").set_index("code")["name"] if "name" in add.columns else {}
             print(f"    {k_} … {len(add)} 件（免除なしの候補 {n_base} 件の {len(add) / max(n_base, 1) * 100:.1f}％）・{add['code'].nunique()} 社"
-                  + ("：" + "・".join(f"{nm_.get(c, c)} {int(v)}" for c, v in top.items()) if len(top) else ""))
+                  + ("：多い順に " + "・".join(f"銘柄#{i_ + 1} {int(v)}" for i_, v in enumerate(top.values)) if len(top) else ""))
     except Exception as e_:
         print(f"    数えられませんでした（{e_}）")
 
@@ -25876,7 +25876,7 @@ def main() -> int:
                 print("    " + f"{r_['期間']:<24}{r_[0]:>6.1f}％{r_[1]:>8.1f}％{r_[3]:>8.1f}％{r_[5]:>8.1f}％" + es_)
             if _top_full is not None and not _top_full.empty:
                 pos_ = float(_top_full[_top_full > 0].sum())
-                tx_ = "・".join(f"{str(_nm20.get(c_, c_))[:10]}（{c_}）{v_ / 1e4:+,.0f}万円" for c_, v_ in _top_full.head(3).items())
+                tx_ = "・".join(f"銘柄#{i_ + 1} {v_ / 1e4:+,.0f}万円" for i_, v_ in enumerate(_top_full.head(3).values))
                 print(f"    全期間の上位3銘柄 … {tx_}"
                       + (f" ／ 儲けた銘柄の値上がり益の合計のうち {_top_full.head(3).sum() / pos_ * 100:.0f}％" if pos_ > 0 else ""))
             _d2 = pd.DataFrame(_rows2)
@@ -26322,7 +26322,7 @@ def main() -> int:
                 if not _bk.empty:
                     print(f"    銀行 … 合わせて {_bk['g'].sum() / 1e4:,.0f}万円（"
                           + (f"割合 {_bk['g'].sum() / _tot * 100:.0f}％・" if _tot > 0 else "") + f"{len(_bk)}社） ／ 上位 "
-                          + "・".join(f"{str(_nm22.get(c_, c_))[:8]} {v_ / 1e4:+,.0f}万円" for c_, v_ in _bk["g"].head(4).items()))
+                          + "・".join(f"銘柄#{i_ + 1} {v_ / 1e4:+,.0f}万円" for i_, v_ in enumerate(_bk["g"].head(4).values)))
             # 2. 銀行を外した場合（24条件）
             _eps = {}
             for c_ in ("1489", "1306"):
