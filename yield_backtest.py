@@ -11902,6 +11902,108 @@ def long_note_l_audit(g_o: pd.DataFrame, panel: pd.DataFrame | None = None) -> d
     return out
 
 
+def long_note_l_trace(pnl: pd.DataFrame, store: dict, args, mx_: int, my_,
+                      a_: str = "2012-06-30", b_: str = "2016-06-30", rp_: int = 6) -> dict:
+    """2026年12月20日（GPT 70通目の③。ワタナベさん「やった方がよければ」）：L_h が通らなかった1条件で、
+    W5_g（M_g＋W5）と L_h（＋データなし・予想なしは見送る）の売買を並べ、差を生んだ銘柄と見送りの理由を数える。
+    新しい形は回さない。このリポジトリは公開でログも誰でも見られるので、銘柄コード・社名は出さない（「銘柄#1」と業種だけ）。"""
+    out = {}
+    try:
+        a, b = pd.Timestamp(a_), pd.Timestamp(b_)
+        sub = pnl[(pnl["date"] >= a) & (pnl["date"] <= b)]
+        kw_ = dict(tier_budget=args.realistic, dividends=args.realistic, slip_bps=args.slip_bps, fee_bps=args.fee_bps,
+                   ramp=rp_, min_yield_override=my_)
+        res_ = {}
+        for k_, n_ in (("W5_g", "au_w5g"), ("L_h", "au_lh")):
+            r_ = simulate(sub, VARIANTS[n_], args.capital, mx_,
+                          tax_rate=float(VARIANTS[n_].get("tax_override", args.tax / 100.0)), **kw_)
+            res_[k_] = (r_, metrics(r_))
+        print(f"\n  ■ L の誤り探し③（GPT 70通目の③）：{a_}〜{b_}・資金投入{rp_}か月で、W5_g と L_h の売買を並べる（銘柄コードは出さない）")
+        for k_ in ("W5_g", "L_h"):
+            m_ = res_[k_][1] or {}
+            print(f"    {k_:<5} 清算後年率 {m_.get('清算後年率', float('nan')):.2f}％・評価額年率 {m_.get('年率', float('nan')):.2f}％")
+        last_px = sub.sort_values("date").groupby("code")["price"].last()
+
+        def _pl(tr_):
+            o_ = {}
+            if tr_ is None or tr_.empty:
+                return o_
+            for c_, g_ in tr_.groupby("code"):
+                cash_, sh_ = 0.0, 0.0
+                for _, t_ in g_.iterrows():
+                    v_ = float(t_["price"]) * float(t_["shares"])
+                    if t_["side"] == "buy":
+                        cash_ -= v_
+                        sh_ += float(t_["shares"])
+                    else:
+                        cash_ += v_
+                        sh_ -= float(t_["shares"])
+                o_[c_] = cash_ + max(sh_, 0.0) * float(last_px.get(c_, 0.0) or 0.0)
+            return o_
+        tw_, tl_ = res_["W5_g"][0]["trades"], res_["L_h"][0]["trades"]
+        pw_, pl_ = _pl(tw_), _pl(tl_)
+        bw_ = set(tw_.loc[tw_["side"] == "buy", "code"]) if not tw_.empty else set()
+        bl_ = set(tl_.loc[tl_["side"] == "buy", "code"]) if not tl_.empty else set()
+        only_w_, only_l_ = sorted(bw_ - bl_), sorted(bl_ - bw_)
+        diff_ = {c_: pw_.get(c_, 0.0) - pl_.get(c_, 0.0) for c_ in (bw_ | bl_)}
+        cap_ = float(args.capital)
+        print(f"    買った銘柄 … W5_g {len(bw_)}社・L_h {len(bl_)}社。W5_g だけ {len(only_w_)}社・L_h だけ {len(only_l_)}社")
+        print(f"    値動きの損益の差（W5_g − L_h、配当は含まない、元本に対する％）… W5_g だけの銘柄の合計 "
+              f"{sum(diff_[c_] for c_ in only_w_) / cap_ * 100:+.1f}％ ／ L_h だけ {sum(diff_[c_] for c_ in only_l_) / cap_ * 100:+.1f}％ ／ "
+              f"両方 {sum(diff_[c_] for c_ in (bw_ & bl_)) / cap_ * 100:+.1f}％")
+        # W5_g だけが買った銘柄：最初に買った月末の、L_h が見送った理由
+        exempt_eq = {"銀行業", "証券、商品先物取引業", "保険業", "その他金融業", "不動産業"}
+        st_all = (store or {}).get("stmts", {}) or {}
+        qs_ = (store or {}).get("quotes", {}) or {}
+        why_ = []
+        for c_ in only_w_:
+            d0_ = pd.Timestamp(tw_.loc[(tw_["code"] == c_) & (tw_["side"] == "buy"), "date"].min())
+            row_ = sub[(sub["code"] == c_) & (sub["date"] == d0_)]
+            if row_.empty:
+                why_.append((c_, d0_, "行なし", "", 0, None, None))
+                continue
+            r0_ = row_.iloc[0]
+            eps_, bps_ = pd.to_numeric(r0_.get("eps"), errors="coerce"), pd.to_numeric(r0_.get("bps"), errors="coerce")
+            pay_ = r0_.get("payout")
+            if pay_ is None or pay_ != pay_:
+                dps_ = pd.to_numeric(r0_.get("dps"), errors="coerce")
+                pay_ = dps_ / eps_ if (eps_ == eps_ and eps_ > 0 and dps_ == dps_) else float("nan")
+            sec_ = str(r0_.get("sector") or "")
+            rs_ = []
+            if pd.to_numeric(pay_, errors="coerce") != pd.to_numeric(pay_, errors="coerce"):
+                rs_.append("配当性向なし")
+            if eps_ != eps_ or bps_ != bps_:
+                rs_.append("割高さなし")
+            if sec_ not in exempt_eq and pd.to_numeric(r0_.get("eqar"), errors="coerce") != pd.to_numeric(r0_.get("eqar"), errors="coerce"):
+                rs_.append("自己資本比率なし")
+            if bool(r0_.get("fc_und", False)):
+                rs_.append("予想が未定")
+            if not rs_:
+                rs_.append("その月は L_h も買える（順番・資金の違い）")
+            ss_ = [pdate(x_.get("DiscDate")) for x_ in (st_all.get(c_, []) or [])]
+            ss_ = sorted(pd.Timestamp(x_) for x_ in ss_ if x_ is not None)
+            n_before_ = sum(1 for x_ in ss_ if x_ <= d0_)
+            qd_ = q_dates(qs_.get(c_))
+            first_px_ = pd.Timestamp(qd_[0]) if qd_ else None
+            why_.append((c_, d0_, "・".join(rs_), sec_, n_before_, ss_[0] if ss_ else None, first_px_))
+        order_ = sorted(why_, key=lambda t_: -abs(diff_.get(t_[0], 0.0)))
+        print("    W5_g だけが買った銘柄（損益の差の大きい順。最初に買った月末で、L_h が見送った理由）")
+        print(f"    {'':<8}{'損益の差':>8}  {'最初に買った月':<12}{'業種':<14}{'見送りの理由':<34}{'それまでの開示':>8}{'最初の開示':>12}{'最初の株価':>12}")
+        cnt_ = {}
+        for i_, (c_, d0_, rs_, sec_, nb_, fd_, fp_) in enumerate(order_, 1):
+            cnt_[rs_] = cnt_.get(rs_, 0) + 1
+            if i_ <= 12:
+                print(f"    銘柄#{i_:<3}{diff_.get(c_, 0.0) / cap_ * 100:+7.1f}％  {str(d0_.date()):<12}{sec_[:12]:<14}{rs_[:32]:<34}{nb_:>6}件"
+                      f"{(str(fd_.date()) if fd_ is not None else '—'):>12}{(str(fp_.date()) if fp_ is not None else '—'):>12}")
+        print("    見送りの理由の内訳（W5_g だけが買った銘柄）… " + "・".join(f"{k_} {v_}社" for k_, v_ in sorted(cnt_.items(), key=lambda t_: -t_[1])))
+        print("    読み方：「それまでの開示」が多いのに項目がない → 会社が出していない項目（取得漏れではない）。"
+              "開示が0件なのに株価が前からある → 取得漏れの疑い。最初の開示と最初の株価が近い → 新しく上場した会社")
+        out = {"only_w": len(only_w_), "only_l": len(only_l_), "why": cnt_}
+    except Exception as e_:
+        log.exception("L の誤り探し③の表を出せませんでした: %s", e_)
+    return out
+
+
 def long_note_l_lines(rl: dict, mv: dict) -> list:
     """L の線（計画の追記2・追記3。結果を見る前に決めたもの）。線は 2012年からの値で判定し、全体の値は参考に添える。"""
     out = []
@@ -25996,6 +26098,10 @@ def main() -> int:
                 long_note_report(gf, cond_cols, _long_spans, panels[lbs_[0]], store)
             except Exception as e_:
                 log.exception("20年分で note の決まりを確かめた結果を出せませんでした: %s", e_)
+            try:
+                long_note_l_trace(panels[lbs_[0]], store, args, mxs_[0], mys[0])   # 2026年12月20日（GPT 70通目の③）
+            except Exception as e_:
+                log.exception("L の誤り探し③を出せませんでした: %s", e_)
 
         if getattr(args, "long_hold", False) and nm and nm[0] == "st_base":
             try:
