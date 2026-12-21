@@ -10,12 +10,12 @@
       "qty": 200,
       "buy_date": "2026-12-02",
       "buy_price": 2081.0,
-      "current_price": 2072.0,
-      "value": 414400.0,
-      "unrealized_pl": -1800.0,
-      "unrealized_pl_pct": -0.43,
-      "ref_d": "2026-12-18",
-      "ref_c": 2072.0
+      "current_price": 2079.0,
+      "value": 415800.0,
+      "unrealized_pl": -400.0,
+      "unrealized_pl_pct": -0.1,
+      "ref_d": "2026-12-21",
+      "ref_c": 2079.0
     },
     {
       "code": "8600",
@@ -24,12 +24,12 @@
       "qty": 400,
       "buy_date": "2026-12-15",
       "buy_price": 850.0,
-      "current_price": 841.0,
-      "value": 336400.0,
-      "unrealized_pl": -3600.0,
-      "unrealized_pl_pct": -1.06,
-      "ref_d": "2026-12-18",
-      "ref_c": 841.0
+      "current_price": 851.0,
+      "value": 340400.0,
+      "unrealized_pl": 400.0,
+      "unrealized_pl_pct": 0.12,
+      "ref_d": "2026-12-21",
+      "ref_c": 851.0
     },
     {
       "code": "6209",
@@ -38,12 +38,12 @@
       "qty": 100,
       "buy_date": "2026-12-02",
       "buy_price": 3690.0,
-      "current_price": 3805.0,
-      "value": 380500.0,
-      "unrealized_pl": 11500.0,
-      "unrealized_pl_pct": 3.12,
-      "ref_d": "2026-12-18",
-      "ref_c": 3805.0
+      "current_price": 3840.0,
+      "value": 384000.0,
+      "unrealized_pl": 15000.0,
+      "unrealized_pl_pct": 4.07,
+      "ref_d": "2026-12-21",
+      "ref_c": 3840.0
     },
     {
       "code": "2292",
@@ -52,12 +52,12 @@
       "qty": 100,
       "buy_date": "2026-12-02",
       "buy_price": 2724.0,
-      "current_price": 2765.0,
-      "value": 276500.0,
-      "unrealized_pl": 4100.0,
-      "unrealized_pl_pct": 1.51,
-      "ref_d": "2026-12-18",
-      "ref_c": 2765.0
+      "current_price": 2757.0,
+      "value": 275700.0,
+      "unrealized_pl": 3300.0,
+      "unrealized_pl_pct": 1.21,
+      "ref_d": "2026-12-21",
+      "ref_c": 2757.0
     },
     {
       "code": "2733",
@@ -66,12 +66,12 @@
       "qty": 100,
       "buy_date": "2026-12-02",
       "buy_price": 2534.0,
-      "current_price": 2606.0,
-      "value": 260600.0,
-      "unrealized_pl": 7200.0,
-      "unrealized_pl_pct": 2.84,
-      "ref_d": "2026-12-18",
-      "ref_c": 2606.0
+      "current_price": 2583.0,
+      "value": 258300.0,
+      "unrealized_pl": 4900.0,
+      "unrealized_pl_pct": 1.93,
+      "ref_d": "2026-12-21",
+      "ref_c": 2583.0
     },
     {
       "code": "7322",
@@ -80,12 +80,12 @@
       "qty": 200,
       "buy_date": "2026-12-15",
       "buy_price": 1469.0,
-      "current_price": 1472.0,
-      "value": 294400.0,
-      "unrealized_pl": 600.0,
-      "unrealized_pl_pct": 0.2,
-      "ref_d": "2026-12-18",
-      "ref_c": 1472.0
+      "current_price": 1483.0,
+      "value": 296600.0,
+      "unrealized_pl": 2800.0,
+      "unrealized_pl_pct": 0.95,
+      "ref_d": "2026-12-21",
+      "ref_c": 1483.0
     },
     {
       "code": "4516",
@@ -94,12 +94,12 @@
       "qty": 100,
       "buy_date": "2026-12-02",
       "buy_price": 3215.0,
-      "current_price": 3196.0,
-      "value": 319600.0,
-      "unrealized_pl": -1900.0,
-      "unrealized_pl_pct": -0.59,
-      "ref_d": "2026-12-18",
-      "ref_c": 3196.0
+      "current_price": 3255.0,
+      "value": 325500.0,
+      "unrealized_pl": 4000.0,
+      "unrealized_pl_pct": 1.24,
+      "ref_d": "2026-12-21",
+      "ref_c": 3255.0
     },
     {
       "code": "9543",
@@ -108,12 +108,12 @@
       "qty": 300,
       "buy_date": "2026-12-02",
       "buy_price": 1437.0,
-      "current_price": 1407.0,
-      "value": 422100.0,
-      "unrealized_pl": -9000.0,
-      "unrealized_pl_pct": -2.09,
-      "ref_d": "2026-12-18",
-      "ref_c": 1407.0
+      "current_price": 1408.0,
+      "value": 422400.0,
+      "unrealized_pl": -8700.0,
+      "unrealized_pl_pct": -2.02,
+      "ref_d": "2026-12-21",
+      "ref_c": 1408.0
     },
     {
       "code": "2270",
@@ -122,12 +122,12 @@
       "qty": 100,
       "buy_date": "2026-12-02",
       "buy_price": 3250.0,
-      "current_price": 3150.0,
-      "value": 315000.0,
-      "unrealized_pl": -10000.0,
-      "unrealized_pl_pct": -3.08,
-      "ref_d": "2026-12-18",
-      "ref_c": 3150.0
+      "current_price": 3165.0,
+      "value": 316500.0,
+      "unrealized_pl": -8500.0,
+      "unrealized_pl_pct": -2.62,
+      "ref_d": "2026-12-21",
+      "ref_c": 3165.0
     },
     {
       "code": "8336",
@@ -136,12 +136,12 @@
       "qty": 100,
       "buy_date": "2026-12-15",
       "buy_price": 2204.0,
-      "current_price": 2200.0,
-      "value": 220000.0,
-      "unrealized_pl": -400.0,
-      "unrealized_pl_pct": -0.18,
-      "ref_d": "2026-12-18",
-      "ref_c": 2200.0
+      "current_price": 2219.0,
+      "value": 221900.0,
+      "unrealized_pl": 1500.0,
+      "unrealized_pl_pct": 0.68,
+      "ref_d": "2026-12-21",
+      "ref_c": 2219.0
     },
     {
       "code": "4008",
@@ -150,12 +150,12 @@
       "qty": 300,
       "buy_date": "2026-12-02",
       "buy_price": 1365.0,
-      "current_price": 1397.0,
-      "value": 419100.0,
-      "unrealized_pl": 9600.0,
-      "unrealized_pl_pct": 2.34,
-      "ref_d": "2026-12-18",
-      "ref_c": 1397.0
+      "current_price": 1403.0,
+      "value": 420900.0,
+      "unrealized_pl": 11400.0,
+      "unrealized_pl_pct": 2.78,
+      "ref_d": "2026-12-21",
+      "ref_c": 1403.0
     },
     {
       "code": "8367",
@@ -164,12 +164,12 @@
       "qty": 200,
       "buy_date": "2026-12-15",
       "buy_price": 1570.0,
-      "current_price": 1565.0,
-      "value": 313000.0,
-      "unrealized_pl": -1000.0,
-      "unrealized_pl_pct": -0.32,
-      "ref_d": "2026-12-18",
-      "ref_c": 1565.0
+      "current_price": 1585.0,
+      "value": 317000.0,
+      "unrealized_pl": 3000.0,
+      "unrealized_pl_pct": 0.96,
+      "ref_d": "2026-12-21",
+      "ref_c": 1585.0
     },
     {
       "code": "8418",
@@ -178,12 +178,12 @@
       "qty": 100,
       "buy_date": "2026-12-15",
       "buy_price": 2693.0,
-      "current_price": 2656.0,
-      "value": 265600.0,
-      "unrealized_pl": -3700.0,
-      "unrealized_pl_pct": -1.37,
-      "ref_d": "2026-12-18",
-      "ref_c": 2656.0
+      "current_price": 2695.0,
+      "value": 269500.0,
+      "unrealized_pl": 200.0,
+      "unrealized_pl_pct": 0.07,
+      "ref_d": "2026-12-21",
+      "ref_c": 2695.0
     },
     {
       "code": "7381",
@@ -192,12 +192,12 @@
       "qty": 400,
       "buy_date": "2026-12-15",
       "buy_price": 890.0,
-      "current_price": 881.0,
-      "value": 352400.0,
-      "unrealized_pl": -3600.0,
-      "unrealized_pl_pct": -1.01,
-      "ref_d": "2026-12-18",
-      "ref_c": 881.0
+      "current_price": 897.0,
+      "value": 358800.0,
+      "unrealized_pl": 2800.0,
+      "unrealized_pl_pct": 0.79,
+      "ref_d": "2026-12-21",
+      "ref_c": 897.0
     },
     {
       "code": "4118",
@@ -206,12 +206,12 @@
       "qty": 100,
       "buy_date": "2026-12-14",
       "buy_price": 6293.0,
-      "current_price": 6412.0,
-      "value": 641200.0,
-      "unrealized_pl": 11900.0,
-      "unrealized_pl_pct": 1.89,
-      "ref_d": "2026-12-18",
-      "ref_c": 6412.0
+      "current_price": 6442.0,
+      "value": 644200.0,
+      "unrealized_pl": 14900.0,
+      "unrealized_pl_pct": 2.37,
+      "ref_d": "2026-12-21",
+      "ref_c": 6442.0
     },
     {
       "code": "7350",
@@ -220,12 +220,12 @@
       "qty": 100,
       "buy_date": "2026-12-14",
       "buy_price": 6070.0,
-      "current_price": 6070.0,
-      "value": 607000.0,
-      "unrealized_pl": 0.0,
-      "unrealized_pl_pct": 0.0,
-      "ref_d": "2026-12-18",
-      "ref_c": 6070.0
+      "current_price": 6040.0,
+      "value": 604000.0,
+      "unrealized_pl": -3000.0,
+      "unrealized_pl_pct": -0.49,
+      "ref_d": "2026-12-21",
+      "ref_c": 6040.0
     },
     {
       "code": "8566",
@@ -234,12 +234,12 @@
       "qty": 100,
       "buy_date": "2026-12-14",
       "buy_price": 6450.0,
-      "current_price": 6230.0,
-      "value": 623000.0,
-      "unrealized_pl": -22000.0,
-      "unrealized_pl_pct": -3.41,
-      "ref_d": "2026-12-18",
-      "ref_c": 6230.0
+      "current_price": 6240.0,
+      "value": 624000.0,
+      "unrealized_pl": -21000.0,
+      "unrealized_pl_pct": -3.26,
+      "ref_d": "2026-12-21",
+      "ref_c": 6240.0
     },
     {
       "code": "7380",
@@ -248,12 +248,12 @@
       "qty": 200,
       "buy_date": "2026-12-14",
       "buy_price": 1901.0,
-      "current_price": 1935.0,
-      "value": 387000.0,
-      "unrealized_pl": 6800.0,
-      "unrealized_pl_pct": 1.79,
-      "ref_d": "2026-12-18",
-      "ref_c": 1935.0
+      "current_price": 1941.5,
+      "value": 388300.0,
+      "unrealized_pl": 8100.0,
+      "unrealized_pl_pct": 2.13,
+      "ref_d": "2026-12-21",
+      "ref_c": 1941.5
     },
     {
       "code": "8366",
@@ -262,12 +262,12 @@
       "qty": 200,
       "buy_date": "2026-12-14",
       "buy_price": 1768.0,
-      "current_price": 1804.0,
-      "value": 360800.0,
-      "unrealized_pl": 7200.0,
-      "unrealized_pl_pct": 2.04,
-      "ref_d": "2026-12-18",
-      "ref_c": 1804.0
+      "current_price": 1813.0,
+      "value": 362600.0,
+      "unrealized_pl": 9000.0,
+      "unrealized_pl_pct": 2.55,
+      "ref_d": "2026-12-21",
+      "ref_c": 1813.0
     },
     {
       "code": "7180",
@@ -276,15 +276,15 @@
       "qty": 500,
       "buy_date": "2026-12-16",
       "buy_price": 1228.5,
-      "current_price": 1277.5,
-      "value": 638750.0,
-      "unrealized_pl": 24500.0,
-      "unrealized_pl_pct": 3.99,
-      "ref_d": "2026-12-18",
-      "ref_c": 1277.5
+      "current_price": 1294.0,
+      "value": 647000.0,
+      "unrealized_pl": 32750.0,
+      "unrealized_pl_pct": 5.33,
+      "ref_d": "2026-12-21",
+      "ref_c": 1294.0
     }
   ],
-  "total_value": 9757213.622100001,
+  "total_value": 9835373.2221,
   "total_invested": 7952500.0,
   "realized_pl": -229820.18609999947,
   "dividend_received": 0,
@@ -295,20 +295,20 @@
     "2026": 0
   },
   "engine_version": 4,
-  "last_updated": "2026-12-18",
+  "last_updated": "2026-12-21",
   "variant": "PBR",
   "series": "v1_20261201",
   "div_entitled": [],
-  "holdings_value": 7847350.0,
+  "holdings_value": 7893400.0,
   "last_topup_month": "2026-12",
   "etf": {
     "qty": 4722,
     "cost": 412.3118999999999,
     "since": "2026-12-02",
-    "price": 404.3,
-    "value": 1909104.6
+    "price": 411.1,
+    "value": 1941214.2000000002
   },
-  "last_price_date": "2026-12-18",
+  "last_price_date": "2026-12-21",
   "last_harvest_year": 2026,
   "last_rebal_month": "2026-12"
 }
