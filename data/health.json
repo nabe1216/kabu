@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-22T02:29:13+09:00",
+ "generated_at": "2026-12-22T06:02:27+09:00",
  "date": "2026-12-22",
  "ok": false,
  "warnings": [
@@ -24,9 +24,9 @@
   "dividend_policy_checked": "2026-11-13",
   "edinet_policy_checked": "2026-12-11",
   "prev_counts": {
-   "pass": 101,
-   "buy": 453,
-   "emergency": 116,
+   "pass": 97,
+   "buy": 436,
+   "emergency": 119,
    "cut": 38
   },
   "cut_near_split": [
@@ -40,7 +40,7 @@
    "engine_version": 4
   },
   "overweight": [],
-  "run_minutes": 83.0,
+  "run_minutes": 69.2,
   "big_files": []
  }
 }
