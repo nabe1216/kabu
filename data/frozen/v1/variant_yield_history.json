@@ -376,6 +376,34 @@
       "price": 1712.5,
       "amount": 513750.0,
       "reason": "12月の損出し（買い戻し）"
+    },
+    {
+      "date": "2026-12-22",
+      "action": "SELL",
+      "code": "8306",
+      "name": "三菱ＵＦＪフィナンシャル・グループ",
+      "tier": "S",
+      "qty": 200,
+      "price": 3043.0,
+      "amount": 608600.0,
+      "buy_price": 2988.0,
+      "buy_date": "2026-12-15",
+      "holding_days": 7,
+      "realized_pl": 11000.0,
+      "realized_pl_pct": 1.84,
+      "tax": 0,
+      "reason": "EMERGENCY_EXIT: 営業利益YoY-20.2%"
+    },
+    {
+      "date": "2026-12-22",
+      "action": "BUY",
+      "code": "8892",
+      "name": "エスコン",
+      "tier": "A",
+      "qty": 600,
+      "price": 1049.0,
+      "amount": 629400.0,
+      "reason": "BUY_SIGNAL"
     }
   ],
   "daily_snapshots": [
@@ -543,6 +571,18 @@
       "total_value": 9858328.3464,
       "unrealized_pl": 102779.99999999999,
       "realized_pl": -243550.0,
+      "dividend_total": 0,
+      "tax_paid": 0,
+      "holdings_count": 18
+    },
+    {
+      "date": "2026-12-22",
+      "cash": 79559.94640000002,
+      "holdings_value": 9601070.0,
+      "etf_value": 306751.2,
+      "total_value": 9987381.146399999,
+      "unrealized_pl": 219940.00000000003,
+      "realized_pl": -232550.0,
       "dividend_total": 0,
       "tax_paid": 0,
       "holdings_count": 18
