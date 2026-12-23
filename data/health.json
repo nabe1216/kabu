@@ -1,6 +1,6 @@
 {
- "generated_at": "2026-12-23T03:47:55+09:00",
- "date": "2026-12-23",
+ "generated_at": "2026-12-24T02:09:25+09:00",
+ "date": "2026-12-24",
  "ok": false,
  "warnings": [
   {
@@ -10,8 +10,8 @@
  ],
  "checks": {
   "counts": {
-   "pass": 95,
-   "buy": 430,
+   "pass": 97,
+   "buy": 433,
    "emergency": 119,
    "cut": 38
   },
@@ -20,7 +20,7 @@
    "processed": 969,
    "failures": 0
   },
-  "latest_price_date": "2026-12-22",
+  "latest_price_date": "2026-12-23",
   "dividend_policy_checked": "2026-11-13",
   "edinet_policy_checked": "2026-12-11",
   "prev_counts": {
@@ -33,14 +33,14 @@
    "5445 東京鐵鋼（分割・併合 2026-03-30）"
   ],
   "portfolio": {
-   "total_value": 10599501.968,
+   "total_value": 10593168.368,
    "cash": 32091.868000000017,
    "holdings": 20,
-   "last_updated": "2026-12-22",
+   "last_updated": "2026-12-23",
    "engine_version": 4
   },
   "overweight": [],
-  "run_minutes": 70.0,
+  "run_minutes": 63.2,
   "big_files": []
  }
 }
