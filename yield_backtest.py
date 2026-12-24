@@ -22532,7 +22532,8 @@ def main() -> int:
     # 利回りが上がった理由を使うルールがあれば、その列を足す（2026年10月12日に追加）
     _need_reason = any(VARIANTS.get(n_, {}).get("skip_price_drop") is not None for n_ in _sel_names)
     # 増配の実績で Tier を作るルールがあれば、その列を足す（2026年10月12日に追加）
-    _need_grow = any(VARIANTS.get(n_, {}).get("tier_col") == "tier_pit_grow"
+    # （tier_pit_grow3 も同じ関数で作る。2026年12月25日に long_size で抜けていたので足した。それまでは、いつも M_g と一緒に選んでいたので気づかなかった）
+    _need_grow = any(VARIANTS.get(n_, {}).get("tier_col") in ("tier_pit_grow", "tier_pit_grow3")
                      or VARIANTS.get(n_, {}).get("require_col") == "grow_pit" for n_ in _sel_names)
 
     # レンジの上限で降りるルール（range_exit）を選んだら、「レンジ往復を検証」の欄が false でも
