@@ -2597,6 +2597,34 @@ LN_H5_ROWS = (("Y1", "au_y1", "Sの順番を過去12か月の位置で", "au_m")
 H3_ROWS = (("M", "au_m", "本番（いまの note）"), ("W1", "au_w1", "減益では売らない"), ("W2", "au_w2", "W1＋利回り3％以上なら持つ"),
            ("W3", "au_w3", "W1＋利回り2％以上なら持つ"), ("W4", "au_w4", "利回り3％以上なら持つ＋赤字・無配は売る"),
            ("E4", "au_e4", "売らない（参考）"))
+# ── 2026年12月25日：時価総額の大きい会社を選んだ方がいいか・同じ業種の数を絞るとどうなるか（long_size）。
+#   計画は size_plan_2026-12-25（結果を見る前に保存）。どれも読者版 L_x の上に載せる。値を変えて探すことはしない ──
+#   Z1 同じ組の中を時価総額の大きい順 ／ Z2 小さい順（逆） ／ Z3 大型・中型だけ ／ Z4 小さい側だけ（逆） ／ Z5 組を使わず大きい順
+#   K3・K2 同じ33業種は3社・2社まで ／ KF 金融4業種を1つの業種とみなして、どの業種も5社まで ／ R01〜R12 同じ組の中をでたらめな順（一括だけ）
+_AU_LX = dict(_AU_L, tier_col="tier_pit_grow3", screen_col="screen_lx",
+              emg_sell={"cut_min": 0.30, "op_hold_tiers": ["S"], "red_lt0": True})
+VARIANTS.update({
+    "sz_big": _lab_rule("Z1 L_x＋同じ組の中は時価総額の大きい順", **dict(_AU_LX, measure="mcap_big")),
+    "sz_small": _lab_rule("Z2 L_x＋同じ組の中は時価総額の小さい順（逆）", **dict(_AU_LX, measure="mcap_small")),
+    "sz_l500": _lab_rule("Z3 L_x＋大型・中型だけ買う（Core30・Large70・Mid400）", **dict(_AU_LX, uni_col="in_uni_l500")),
+    "sz_s1": _lab_rule("Z4 L_x＋小さい側だけ買う（Small 1。逆）", **dict(_AU_LX, uni_col="in_uni_s1")),
+    "sz_allbig": _lab_rule("Z5 L_x＋組を使わず時価総額の大きい順", **dict(_AU_LX, measure="mcap_big", priority="pct")),
+    "sz_k3": _lab_rule("K3 L_x＋同じ33業種は3社まで", **dict(_AU_LX, max_per_sector=3)),
+    "sz_k2": _lab_rule("K2 L_x＋同じ33業種は2社まで", **dict(_AU_LX, max_per_sector=2)),
+    "sz_kf": _lab_rule("KF L_x＋金融4業種を1つとみなして、どの業種も5社まで", **dict(_AU_LX, max_per_sector=5, sector_col="sector_fin1")),
+})
+for _i in range(1, 13):
+    VARIANTS[f"sz_r{_i:02d}"] = _lab_rule(f"R{_i:02d} L_x＋同じ組の中をでたらめな順", **dict(_AU_LX, shuffle="tier", seed=1000 + _i))
+del _i
+SZ_PARTS = {
+    "long_size1": ("au_lx,au_mg3,sz_big,sz_small", "0,6,12,24"),
+    "long_size2": ("au_lx,sz_l500,sz_s1,sz_allbig", "0,6,12,24"),
+    "long_size3": ("au_lx,sz_k3,sz_k2,sz_kf", "0,6,12,24"),
+    "long_size4": ("au_lx,sz_big,sz_small,sz_l500," + ",".join(f"sz_r{i_:02d}" for i_ in range(1, 13)), "0"),
+}
+SZ_SHORT = {"au_lx": "L_x 読者版（いまの決まり）", "au_mg3": "M_g3 本番に近い形", "sz_big": "Z1 組の中は大きい順", "sz_small": "Z2 組の中は小さい順（逆）",
+            "sz_l500": "Z3 大型・中型だけ", "sz_s1": "Z4 小さい側だけ（逆）", "sz_allbig": "Z5 組を使わず大きい順",
+            "sz_k3": "K3 同じ業種は3社まで", "sz_k2": "K2 同じ業種は2社まで", "sz_kf": "KF 金融をまとめ、どの業種も5社まで"}
 # ── 2026年12月7日：持ち株の買い増しを、自分の取得単価で絞る。計画は cost_gate_plan_2026-12-07 ──
 VARIANTS.update({
     "au_c1": _lab_rule("C1 M＋買い増しは株価が自分の取得単価以下のときだけ", **_AU_M_KW, **dict(_AU_BASE, topup_cost_gate="le")),
@@ -6124,7 +6152,7 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
             v = row.get("zscore")
             return float(v) if v is not None and not pd.isna(v) else -99.0
         if measure in ("pbr", "per", "size", "pbr_sec", "value",
-                       "pbrroe70", "pbrroe50", "pbrroe30", "switch36", "pbr_pit", "pbr_live", "mcap_big"):
+                       "pbrroe70", "pbrroe50", "pbrroe30", "switch36", "pbr_pit", "pbr_live", "mcap_big", "mcap_small"):
             # 全銘柄の中での順位（％）。pbr/per は低いほど、size は小さいほど高い値になる
             if "pct_" + measure not in row.index:
                 raise RuntimeError(f"pct_{measure} の列がありません。財務の項目が足されていません。")
@@ -6470,6 +6498,7 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
     # 同じ業種を何銘柄まで持つか。
     # 業種が偏ると、その業種の逆風で一斉に沈む。分散の実効性を上げるための制約。
     max_sector = cfg.get("max_per_sector")
+    _sec_col = cfg.get("sector_col", "sector")   # 2026年12月25日（long_size の KF）：業種の数え方の列
     # 総資産のうち、常に現金で残しておく割合。下落の受け止めに使う。
     cash_floor = cfg.get("cash_floor", 0.0)
     trail_arm = cfg.get("trail_arm")                # この率まで上がったら見張り開始
@@ -8062,7 +8091,7 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
         if max_sector:
             for c in pos:
                 if c in day.index:
-                    sc = day.loc[c].get("sector", "")
+                    sc = day.loc[c].get(_sec_col, "")
                     sec_count[sc] = sec_count.get(sc, 0) + 1
 
         for p, code, add, price, _tier in cands:
@@ -8080,7 +8109,7 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
                 if len(pos[code].get("lots", [])) >= add_on_max:
                     continue
             if max_sector and code not in pos:
-                sc = day.loc[code].get("sector", "")
+                sc = day.loc[code].get(_sec_col, "")
                 if sec_count.get(sc, 0) >= max_sector:
                     diag["sector_blocked"] = diag.get("sector_blocked", 0) + 1
                     continue
@@ -8178,7 +8207,7 @@ def simulate(panel: pd.DataFrame, cfg: dict, capital: float = 3_000_000,
                         if code in _relaxed:
                             diag["rec_relaxed"] = diag.get("rec_relaxed", 0) + 1
                     if max_sector:
-                        _sc = day.loc[code].get("sector", "")
+                        _sc = day.loc[code].get(_sec_col, "")
                         sec_count[_sc] = sec_count.get(_sc, 0) + 1
                     tg = day.loc[code, "tier"] if "tier" in day.columns else "B"
                     diag["tier_opened"][tg] = diag["tier_opened"].get(tg, 0) + 1
@@ -12298,6 +12327,198 @@ def long_note_report(gf: pd.DataFrame, cond_cols: list, spans, panel: pd.DataFra
                                      "よく": _b3w.format("よく、前の期の記念・特別配当がなくなっただけで合図が出る") + "。15％を超えたので、書き方をワタナベさんと相談する"
                                      }.get(b3_, b3_))
     globals()["LN_RESULT"] = res
+    return res
+
+
+def add_size_columns(panel: pd.DataFrame) -> pd.DataFrame:
+    """long_size（2026年12月25日。計画は size_plan_2026-12-25）の列。どれも、その月末までに分かる情報だけで作る。
+    mcap_sz … その月末の時価総額（株価×発行済株式数） ／ pct_mcap_big・pct_mcap_small … 対象の会社の中での順位（％。大きいほど上・小さいほど上。
+      株数が分からない会社は 0＝いちばん後ろ） ／ in_uni_l500 … 対象のうち Core30・Large70・Mid400 ／ in_uni_s1 … 対象のうちそれ以外（Small 1）
+    sector_fin1 … 33業種のうち、銀行・証券・保険・その他金融を「金融」にまとめた業種"""
+    p = panel.reset_index(drop=True).copy()
+    uni = p["in_uni_live"].fillna(False).astype(bool)
+    mc = pd.to_numeric(p["price"], errors="coerce") * pd.to_numeric(p["sh"], errors="coerce")
+    mc = mc.where((mc > 0) & uni)
+    p["mcap_sz"] = mc
+    g_ = mc.groupby(p["date"])
+    p["pct_mcap_big"] = (g_.rank(pct=True, ascending=True) * 100).fillna(0.0)
+    p["pct_mcap_small"] = (g_.rank(pct=True, ascending=False) * 100).fillna(0.0)
+    sc = p["scale_pit"].fillna("").astype(str) if "scale_pit" in p.columns else pd.Series("", index=p.index)
+    big = sc.isin({"TOPIX Core30", "TOPIX Large70", "TOPIX Mid400"})
+    p["in_uni_l500"] = (uni & big).astype(bool)
+    p["in_uni_s1"] = (uni & ~big).astype(bool)
+    sec = p["sector"].fillna("").astype(str)
+    p["sector_fin1"] = sec.where(~sec.isin(FIN_SECTORS), "金融")
+    nd = max(1, p["date"].nunique())
+    log.info("  long_size の列 … 対象 %.0f社（月の平均）・うち大型と中型 %.0f社・小さい側 %.0f社・株数が分からない %.1f％",
+             float(uni.sum() / nd), float(p["in_uni_l500"].sum() / nd), float(p["in_uni_s1"].sum() / nd),
+             float((mc.isna() & uni).sum() / max(1, int(uni.sum())) * 100))
+    return p
+
+
+def long_size_diag(panel: pd.DataFrame, spans, horizon: int = 24) -> dict:
+    """A：時価総額の大きさ別に、そのあと horizon か月の大きな減配（30％以上・無配を含む）・減配（10％以上）の割合と、株価の変化（配当を除く・中央）を数える。
+    数え方は long_note_yield_diag と同じ（見えた減配は数え、最後まで見えずに減配も見えなかった銘柄×月は分母から外す）。"""
+    os_, rs_ = spans
+    p = panel[["date", "code", "yield", "price", "div_chg", "screen_pass_np", "screen_lx", "in_uni_live", "in_uni_l500",
+               "tier_pit_grow3", "mcap_sz"] + [c for c in ("div_cut10", "op_cut20") if c in panel.columns]].copy()
+    p["date"] = pd.to_datetime(p["date"])
+    p = p.sort_values(["code", "date"]).reset_index(drop=True)
+    y = pd.to_numeric(p["yield"], errors="coerce")
+    emg = pd.Series(False, index=p.index)
+    for c in ("div_cut10", "op_cut20"):
+        if c in p.columns:
+            emg |= pd.to_numeric(p[c], errors="coerce").fillna(0) > 0
+    live = p["in_uni_live"].fillna(False).astype(bool)
+    cand = (live & p["screen_pass_np"].fillna(False).astype(bool) & (y >= 3.0) & ~emg)
+    allu = live & (pd.to_numeric(p["price"], errors="coerce") > 0)
+    c_ = p[cand & p["mcap_sz"].notna()]
+    gs_ = c_.groupby("date")["mcap_sz"].transform("size")
+    p["_rk"] = np.nan
+    p.loc[c_.index, "_rk"] = c_.groupby("date")["mcap_sz"].rank(pct=True).where(gs_ >= 6)
+    gt_ = c_.groupby(["date", "tier_pit_grow3"])["mcap_sz"].transform("size")
+    p["_rkt"] = np.nan
+    p.loc[c_.index, "_rkt"] = c_.groupby(["date", "tier_pit_grow3"])["mcap_sz"].rank(pct=True).where(gt_ >= 3)
+    n = len(p)
+    big, cut, pchg = np.full(n, np.nan), np.full(n, np.nan), np.full(n, np.nan)
+    mon = (p["date"].dt.year * 12 + p["date"].dt.month).to_numpy(dtype=np.int64)
+    dch = pd.to_numeric(p["div_chg"], errors="coerce").to_numpy(dtype=float)
+    px = pd.to_numeric(p["price"], errors="coerce").to_numpy(dtype=float)
+    codes = p["code"].astype(str).to_numpy()
+    calc = cand.to_numpy()
+    st_ = np.r_[0, np.flatnonzero(codes[1:] != codes[:-1]) + 1] if n else np.array([], dtype=int)
+    en_ = np.r_[st_[1:], n] if n else np.array([], dtype=int)
+    for s0, e0 in zip(st_, en_):
+        if not calc[s0:e0].any():
+            continue
+        mm = mon[s0:e0]
+        for i in range(s0, e0):
+            if not calc[i]:
+                continue
+            m2 = mon[i] + horizon
+            j_hi = s0 + int(np.searchsorted(mm, m2, side="right"))
+            fut, cur = dch[i + 1:j_hi], dch[i]
+            new_ = ~np.isnan(fut) & ((fut != cur) if not np.isnan(cur) else True)
+            full_ = j_hi - 1 > i and mon[j_hi - 1] == m2
+            if full_ and px[i] > 0 and px[j_hi - 1] > 0:
+                pchg[i] = px[j_hi - 1] / px[i] - 1.0
+            big[i] = 1.0 if (new_ & (fut <= -0.30)).any() else (0.0 if full_ else np.nan)
+            cut[i] = 1.0 if (new_ & (fut <= -0.10)).any() else (0.0 if full_ else np.nan)
+    p["_big"], p["_cut"], p["_pchg"] = big, cut, pchg
+    oos_lo = min(pd.Timestamp(s.split("〜")[0]) for s in os_) if os_ else None
+    rec_lo = pd.Timestamp(rs_[-1].split("〜")[0]) if rs_ else None
+    rec_hi = p["date"].max() - pd.DateOffset(months=horizon)
+    per = {}
+    if oos_lo is not None:
+        per["一度も見ていない期間"] = (p["date"] >= oos_lo) & (p["date"] <= pd.Timestamp(LONG_OOS_END))
+    if rec_lo is not None and rec_hi > rec_lo:
+        per["最近"] = (p["date"] >= rec_lo) & (p["date"] <= rec_hi)
+    print(f"\n  ■ A. 大きさ別の、そのあと{horizon}か月の減配（買い候補に近い銘柄×月：対象・8条件・予想の利回り3％以上・印なし）")
+    print(f"    {'集まり':<30}{'銘柄×月':>8}{'社数':>6}{'大きな減配':>10}{'減配10％以上':>12}{'株価の変化（中央）':>16}{'利回りの中央':>12}{'時価総額の中央':>14}")
+    out = {}
+    oku = p["mcap_sz"] / 1e8
+    lx = p["screen_lx"].fillna(False).astype(bool)
+    for pn_, pm_ in per.items():
+        print(f"    〈{pn_}〉")
+        rows_ = [("大きい側1/3（候補の中で）", p["_rk"] > 2 / 3), ("真ん中1/3", (p["_rk"] > 1 / 3) & (p["_rk"] <= 2 / 3)), ("小さい側1/3", p["_rk"] <= 1 / 3),
+                 ("同じ組の中で大きい側1/3", p["_rkt"] > 2 / 3), ("同じ組の中で小さい側1/3", p["_rkt"] <= 1 / 3),
+                 ("大型・中型（TOPIX500）", p["in_uni_l500"].astype(bool)), ("小さい側（Small 1）", ~p["in_uni_l500"].astype(bool)),
+                 ("1兆円以上", oku >= 10000), ("3,000億〜1兆円", (oku >= 3000) & (oku < 10000)),
+                 ("1,000億〜3,000億円", (oku >= 1000) & (oku < 3000)), ("1,000億円未満", oku < 1000),
+                 ("読者版の条件を通った・大型と中型", lx & p["in_uni_l500"].astype(bool)), ("読者版の条件を通った・小さい側", lx & ~p["in_uni_l500"].astype(bool)),
+                 ("候補全体", pd.Series(True, index=p.index))]
+        out[pn_] = {}
+        for nm_, mk_ in rows_:
+            m_ = (cand & pm_ & mk_).to_numpy()
+            k_ = int(m_.sum())
+            if k_ == 0:
+                print(f"      {nm_:<30}… なし")
+                continue
+            sub = p.loc[m_]
+            r_ = {"n": k_, "co": int(sub["code"].nunique()), "big": float(sub["_big"].mean() * 100), "cut": float(sub["_cut"].mean() * 100),
+                  "pchg": float(sub["_pchg"].median() * 100), "y": float(pd.to_numeric(sub["yield"], errors="coerce").median()),
+                  "mc": float((sub["mcap_sz"] / 1e8).median())}
+            out[pn_][nm_] = r_
+            print(f"      {nm_:<30}{r_['n']:>8,}{r_['co']:>6}{r_['big']:>9.1f}％{r_['cut']:>11.1f}％{r_['pchg']:>+15.1f}％{r_['y']:>11.2f}％{r_['mc']:>12,.0f}億円")
+        for a_, b_, w_ in (("大きい側1/3（候補の中で）", "小さい側1/3", "候補の中の3分の1ずつ"), ("大型・中型（TOPIX500）", "小さい側（Small 1）", "大型・中型と小さい側")):
+            ha, hb = out[pn_].get(a_), out[pn_].get(b_)
+            if ha and hb:
+                if min(ha["co"], hb["co"]) < 30 or min(ha["n"], hb["n"]) < 300:
+                    v_ = "数が少なく決められない"
+                elif hb["big"] - ha["big"] >= 3.0 and (ha["big"] <= 0 or hb["big"] / ha["big"] >= 2.0):
+                    v_ = "大きい会社の方が、大きな減配がはっきり少ない"
+                elif ha["big"] - hb["big"] >= 3.0 and (hb["big"] <= 0 or ha["big"] / hb["big"] >= 2.0):
+                    v_ = "小さい会社の方が、大きな減配がはっきり少ない"
+                else:
+                    v_ = "はっきりした差はない"
+                out[pn_]["判定：" + w_] = v_
+                print(f"    判定（{w_}） … 大きい {ha['big']:.1f}％・小さい {hb['big']:.1f}％ → {v_}")
+    # 参考：対象の会社ぜんぶ（高配当で絞る前）を、同じ額ずつ持った場合と、大型・中型だけの場合（その月末→次の月末の値動きの平均。配当を除く）
+    try:
+        q = p.loc[allu, ["code", "date", "price", "in_uni_l500"]].copy()
+        q["_n"] = q.groupby("code")["price"].shift(-1) / q["price"] - 1.0
+        for pn_, pm_ in per.items():
+            w_ = pm_.reindex(q.index)
+            a_ = q[w_ & q["in_uni_l500"].astype(bool)].groupby("date")["_n"].mean()
+            b_ = q[w_ & ~q["in_uni_l500"].astype(bool)].groupby("date")["_n"].mean()
+            f_ = lambda v_: ((1 + v_.dropna()).prod() ** (12 / max(1, v_.notna().sum())) - 1) * 100
+            print(f"    参考〈{pn_}〉高配当で絞る前の対象ぜんぶを同じ額ずつ … 大型・中型 年{f_(a_):+.1f}％・小さい側 年{f_(b_):+.1f}％（値動きだけ・毎月同じ額にそろえる）")
+    except Exception as e_:
+        log.warning("参考（高配当で絞る前）を出せませんでした: %s", e_)
+    return out
+
+
+def long_size_report(gf: pd.DataFrame, cond_cols: list, spans, panel: pd.DataFrame, nm: list, part: str) -> dict:
+    """時価総額の大きさと、同じ業種の数（2026年12月25日。計画は size_plan_2026-12-25）。両方の期間で並べる。"""
+    os_, rs_ = spans
+    print(f"\n【時価総額の大きい会社を選んだ方がいいか・同じ業種の数を絞るとどうなるか】（{part}。基準は結果を見る前に決めたもの。計画は size_plan_2026-12-25）")
+    print("  判定の言葉 … 良い：85％以上の条件で上回り平均 +1.0pt 以上／悪い：85％以上の条件で下回る／同じくらい：平均 −0.5pt 以上・いちばん悪い差 −1.0pt 以上／ほかは決められない")
+    print("  多少の差 … 平均の差 −0.3pt 以上・いちばん悪い差 −2.0pt 以上・評価額の平均の差 −0.3pt 以上")
+    res = {}
+    base = VARIANTS["au_lx"]["label"]
+    for pn_, ws_ in (("一度も見ていない期間（〜2018年7月）", os_), ("最近（2018年8月〜）", rs_)):
+        g_ = gf[gf["期間"].isin(ws_)]
+        if g_.empty:
+            print(f"\n  〈{pn_}〉結果なし")
+            continue
+        pl = g_.pivot_table(index=cond_cols, columns="ルール", values="清算後年率")
+        pm = g_.pivot_table(index=cond_cols, columns="ルール", values="評価額年率")
+        print(f"\n  〈{pn_}〉条件 {len(pl)}（窓 {len(ws_)}）")
+        print(f"    {'形':<28}{'清算後':>8}{'いちばん低い':>10}{'評価額':>8}{'最大下落':>9}{'受取配当':>9}{'保有':>6}{'1306':>7}{'緊急売り/年':>10}"
+              f"{'平均の差':>9}{'最悪の差':>9}{'評価額の差':>10}{'上回った':>8}  判定・多少の差")
+        rnd = []
+        for n_ in nm:
+            L_ = VARIANTS[n_]["label"]
+            h_ = g_[g_["ルール"] == L_]
+            if h_.empty or L_ not in pl.columns:
+                continue
+            s_ = _ln_stats(h_)
+            if n_.startswith("sz_r"):
+                rnd.append(L_)
+                continue
+            ln_ = (f"    {SZ_SHORT.get(n_, n_):<28}{s_['cl']:>7.1f}％{s_['mn']:>9.1f}％{s_['ev']:>7.1f}％{s_['dd']:>8.1f}％{s_['div']:>8.2f}％"
+                   f"{h_['平均保有銘柄'].mean():>6.1f}{h_['1306比率'].mean():>6.0f}％{s_['emg']:>9.2f}回")
+            if n_ != "au_lx" and base in pl.columns:
+                d_, dm_ = (pl[L_] - pl[base]).dropna(), (pm[L_] - pm[base]).dropna()
+                j_, jm_ = _ln_cat(d_), _ln_cat(dm_)
+                jj = j_ if j_ == jm_ else f"決められない（清算後「{j_}」・評価額「{jm_}」）"
+                res[(pn_, n_)] = (float(d_.mean()), float(d_.min()), float(dm_.mean()), float((d_ > 0).mean()), jj, hold2_pass(d_, dm_))
+                ln_ += (f"{d_.mean():>+8.2f}{d_.min():>+9.2f}{dm_.mean():>+10.2f}{(d_ > 0).mean() * 100:>7.0f}％  {jj}・"
+                        + ("通る" if hold2_pass(d_, dm_) else "通らない"))
+            print(ln_)
+        if rnd:
+            print(f"    でたらめな順（同じ組の中だけ・{len(rnd)}通り・一括だけ）… 窓ごとの平均の年率 {pl[rnd].mean().min():.1f}〜{pl[rnd].mean().max():.1f}％（真ん中 {pl[rnd].mean().median():.1f}％）")
+            for n_ in nm:
+                L_ = VARIANTS[n_]["label"]
+                if n_.startswith("sz_r") or L_ not in pl.columns:
+                    continue
+                w_ = pl[rnd].lt(pl[L_], axis=0).mean(axis=1)
+                print(f"      {SZ_SHORT.get(n_, n_):<28}でたらめを上回った割合（窓の平均） {w_.mean() * 100:.0f}％ ・ 平均の差 {(pl[L_] - pl[rnd].mean(axis=1)).mean():+.2f}pt")
+    if part == "long_size1":
+        try:
+            res["diag"] = long_size_diag(panel, spans)
+        except Exception as e_:
+            log.exception("A（大きさ別の減配）を出せませんでした: %s", e_)
     return res
 
 
@@ -21900,6 +22121,21 @@ def main() -> int:
         PIT_FROM = LONG_PIT_FROM
         COMPUTE_START_LIMIT_MIN = min(COMPUTE_START_LIMIT_MIN, LONG_COMPUTE_START_MIN)
         log.info("20年分で note の決まりを確かめる：予想配当は本番 v5.2 の選び方。比べるルール %s", args.only)
+    args.long_size = ""
+    if (args.only or "").strip() in SZ_PARTS:
+        # 2026年12月25日：時価総額の大きさ・同じ業種の数。計画は size_plan_2026-12-25（結果を見る前に保存）。データ・列・窓の作り方は long_note と同じ
+        globals()["FORECAST_V52"] = True
+        args.long_size = args.only.strip()
+        args.long_note = True
+        args.audit_fix, args.liq_metric, args.grid = True, True, True
+        args.only, args.grid_ramp = SZ_PARTS[args.long_size]
+        args.universe = "prime"
+        args.years = 20
+        LONG_MODE = True
+        CACHE = LONG_CACHE
+        PIT_FROM = LONG_PIT_FROM
+        COMPUTE_START_LIMIT_MIN = min(COMPUTE_START_LIMIT_MIN, LONG_COMPUTE_START_MIN)
+        log.info("時価総額の大きさ・同じ業種の数を20年分で確かめる（%s）：比べるルール %s", args.long_size, args.only)
     args.cost_gate = False
     if (args.only or "").strip() == "cost_gate":
         # 2026年12月7日：持ち株の買い増しを、自分の取得単価で絞る。計画は cost_gate_plan_2026-12-07
@@ -21988,6 +22224,8 @@ def main() -> int:
                       else "long_lab12" if args.long_lab12 else "long_lab13" if args.long_lab13
                       else "long_lab14" if args.long_lab14 else "long_lab15" if args.long_lab15
                       else "long_lab16" if args.long_lab16 else "long_lab17" if args.long_lab17 else "long_lab18" if args.long_lab18 else "long_lab19" if args.long_lab19 else "long_lab20" if args.long_lab20 else "long_lab21" if args.long_lab21 else "long_lab22" if args.long_lab22 else "long_lab23" if args.long_lab23 else "long_lab24" if args.long_lab24 else "long_lab25" if args.long_lab25 else "long_rev2" if getattr(args, "long_rev2", False) else "long_mg1" if getattr(args, "long_mg1", False) else "long_c8live" if getattr(args, "long_c8live", False) else "long_hold" if getattr(args, "long_hold", False) else "long_regime" if getattr(args, "long_regime", False) else "long_yexit" if getattr(args, "long_yexit", False) else "long_trade" if getattr(args, "long_trade", False) else "long_yregime" if getattr(args, "long_yregime", False) else "long_swing" if getattr(args, "long_swing", False) else "long_note" if getattr(args, "long_note", False) else "")
+    if getattr(args, "long_size", ""):
+        args.long_name = args.long_size
 
     OUTDIR.mkdir(parents=True, exist_ok=True)
 
@@ -23856,7 +24094,7 @@ def main() -> int:
         _long_spans, _long_m0, _long_cov = ([], []), None, None
         if getattr(args, "long_any", False):
             _long_m0, _ow, _rw, _long_cov = long_windows(panel, wl)
-            if getattr(args, "long_note", False):
+            if getattr(args, "long_note", False) and not getattr(args, "long_size", ""):
                 # 2026年12月17日（long_note）：判定は一度も見ていない期間だけ。最近は通しの1つだけ（9年分との突き合わせ用）。
                 #   回す時間を減らすため（ルール12 × 条件32）。計画 long_note_plan_2026-12-17
                 _rw = _rw[-1:]
@@ -23912,6 +24150,9 @@ def main() -> int:
             # 2026年12月6日：仕様 v2 の、読者向けに形を変える候補の列（12月17日：long_note の B1 でも使う）
             for lb_ in lbs_:
                 panels[lb_] = add_spec2_columns(store, panels[lb_])
+        if getattr(args, "long_size", ""):
+            for lb_ in lbs_:
+                panels[lb_] = add_size_columns(panels[lb_])
         if getattr(args, "val_exit", False):
             # 2026年12月6日：PER・PBR・利回りを、その会社の過去の水準と比べた列（期間で切る前に足す）
             for lb_ in lbs_:
@@ -26122,6 +26363,12 @@ def main() -> int:
                 long_regime_report(gf, cond_cols, _long_spans, panels[lbs_[0]], args)
             except Exception as e_:
                 log.exception("横ばいの年だけ回転を上げる形の比べを出せませんでした: %s", e_)
+
+        if getattr(args, "long_size", ""):
+            try:
+                long_size_report(gf, cond_cols, _long_spans, panels[lbs_[0]], nm, args.long_size)
+            except Exception as e_:
+                log.exception("時価総額の大きさの結果を出せませんでした: %s", e_)
 
         if getattr(args, "long_note", False) and nm and nm[0] == "au_mpit":
             try:
