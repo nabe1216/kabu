@@ -1,6 +1,8 @@
 {
  "series": "v1_20261201",
- "state": "running",
+ "state": "ended",
  "price_date": "2026-12-24",
- "run_at": "2026-12-25T02:26:35+09:00"
+ "run_at": "2026-12-25T02:26:35+09:00",
+ "ended_on": "2026-12-25",
+ "reason": "本番の判定（scripts/generate.py）の数え間違いを2つ直したので、v1 はここまで。記録は残す。続きは v2（data/frozen/v2。2027-01-04 から）"
 }

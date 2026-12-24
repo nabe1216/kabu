@@ -77,15 +77,15 @@ def _prepare(stocks: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
 
 
 def update_variants(stocks: list[dict[str, Any]], etf_px: float | None, etf_ret12: float | None = None) -> None:
-    """2026年11月22日：並走記録は固定版（scripts/frozen_v1_run.py・frozen_v1_engine.py）で動かす。
-    固定したコードと設定だけを使い、夜に決めた売買は翌営業日の始値で約定し、配当は権利付き最終日の株数で権利をつけて3か月後に入金する。
-    記録は data/frozen/v1/ に書く。下の update_variants_legacy（元の形）は使わない（比べるために残す）。
+    """並走記録は固定版で動かす。固定したコードと設定だけを使い、夜に決めた売買は翌営業日の始値で約定し、配当は権利付き最終日の株数で権利をつけて
+    3か月後に入金する。v1（2026年12月1日〜24日。data/frozen/v1/）は、12月25日に本番の判定の数え間違いを直したので終えた。
+    2027年1月4日からは v2（scripts/frozen_v2_run.py。売買のエンジンは v1 と同じ）を data/frozen/v2/ に書く。下の update_variants_legacy（元の形）は使わない（比べるために残す）。
     並走記録の失敗で毎日の本番の処理を止めないよう、例外は記録して先へ進む。"""
     try:
-        import frozen_v1_run as frozen_v1
-        frozen_v1.update(stocks, etf_px, etf_ret12)
+        import frozen_v2_run as frozen_v2
+        frozen_v2.update(stocks, etf_px, etf_ret12)
     except Exception:
-        log.exception('Frozen v1: 並走記録の更新に失敗しました（本番の処理は続けます）')
+        log.exception('Frozen v2: 並走記録の更新に失敗しました（本番の処理は続けます）')
 
 
 def update_variants_legacy(stocks: list[dict[str, Any]], etf_px: float | None, etf_ret12: float | None = None) -> None:

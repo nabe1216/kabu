@@ -255,10 +255,93 @@ def test_frozen_dividends():
 
 
 def test_frozen_fingerprint():
-    import frozen_v1_run as fr
+    """2026年12月25日：本番の判定を直したので、v1 は終えて v2（2027年1月4日から）にした。"""
+    import frozen_v1_run as f1
+    import frozen_v2_run as f2
+    importlib.reload(f1)
+    importlib.reload(f2)
+    ok, why = f2.check_frozen()
+    check('固定9：v2 の指紋が、いまのファイルと一致する（1/4 に止まらない）', ok, why)
+    ok1, why1 = f1.check_frozen()
+    check('固定9b：v1 は、判定が変わったので止まる（上書きしない）', not ok1 and 'generate.py' in why1, why1)
+    same = lambda p: [x for x in (ROOT / 'scripts' / p).read_text(encoding='utf-8').split('from __future__', 1)[1].splitlines()]
+    d = [(a, b) for a, b in zip(same('frozen_v1_run.py'), same('frozen_v2_run.py')) if a != b]
+    check('固定9c：v2 の動きは、置き場所・名前・開始日・指紋のファイルのほかは v1 と同じ',
+          len(same('frozen_v1_run.py')) == len(same('frozen_v2_run.py')) and len(d) == 4, str(d))
+
+
+def test_frozen_v2_start():
+    """v2 は 2027年1月4日の株価の日付から。最初の日は判定を残すだけで、売買は翌営業日から。"""
+    import frozen_v1_engine as fe
+    import frozen_v2_run as fr
+    importlib.reload(fe)
     importlib.reload(fr)
-    ok, why = fr.check_frozen()
-    check('固定9：固定し直した指紋が、いまのファイルと一致する（12/1 に止まらない）', ok, why)
+    d = Path(tempfile.mkdtemp())
+    fr.OUT = d / 'v2'
+    fr.check_frozen = lambda: (True, '')
+    fe.TOPUP = fe.REBALANCE = fe.HARVEST = False
+    from datetime import datetime as _dt
+
+    def run(day, judge):
+        fr._now = (lambda a=f'{day}T20:00:00+09:00': _dt.fromisoformat(a))
+        return fr.update([_fake('K001', day, buy=judge)], None, None)
+
+    check('固定12：12/30 までは何も書かない', run('2026-12-25', True) is None and run('2026-12-30', True) is None and not fr.OUT.exists())
+    r1 = run('2027-01-04', True)
+    r2 = run('2027-01-05', False)
+    tr = r2['variants']['YIELD']['trades']
+    check('固定13：1/4 は判定だけ、1/5 の始値で買う', r1['variants'] == {} and [(t['action'], t['code']) for t in tr] == [('BUY', 'K001')], str(tr))
+    shutil.rmtree(d, ignore_errors=True)
+
+
+def _fy(end, disc, no='1', t='15:00', **kw):
+    base = {'DiscNo': no, 'DocType': 'FYFinancialStatements_Consolidated_JP', 'CurPerType': 'FY', 'DiscDate': disc, 'DiscTime': t,
+            'CurFYEn': end, 'CurPerEn': end}
+    base.update({k: ('' if v is None else str(v)) for k, v in kw.items()})
+    return base
+
+
+def test_same_period_once():
+    """2026年12月25日：同じ期の決算が2回開示されても、1回だけ数える（あとの開示を使う）。数字は作ったもの。"""
+    import generate as g
+    st = [_fy('2023-03-31', '2023-05-10', OP=100, Sales=1000, NP=60), _fy('2024-03-31', '2024-05-10', OP=110, Sales=1100, NP=66),
+          _fy('2025-03-31', '2025-05-10', OP=120, Sales=1200, NP=70), _fy('2026-03-31', '2026-05-10', OP=80, Sales=1000, NP=50),
+          _fy('2026-03-31', '2026-06-20', no='2', OP=79, Sales=1000, NP=49)]
+    v = g.extract_annual_metric(st, 'OP')
+    check('数え1：4つの期は4つに数える・あとの開示を使う', v == [100.0, 110.0, 120.0, 79.0], str(v))
+    check('数え2：並びが逆でも同じ', g.extract_annual_metric(list(reversed(st)), 'OP') == v)
+    e, why = g.check_emergency_exit('9999', [30.0, 30.0], v)
+    check('数え3：営業利益の−34％の印が、出し直しのある期でも立つ', e and '営業利益' in why[0], str(why))
+    st2 = st[:3] + [_fy('2025-03-31', '2025-05-10', t='16:00:00', no='3', OP=121)]
+    check('数え4：同じ日の2件は時刻のあとの方', g.extract_annual_metric(st2, 'OP')[-1] == 121.0)
+    st3 = st[:4] + [_fy('2026-03-31', '2026-06-20', no='2', OP=None, NP=49)]
+    check('数え5：あとの開示が空欄なら、前の開示の値を残す', g.extract_annual_metric(st3, 'OP')[-1] == 80.0)
+
+
+def test_payout_same_year():
+    """2026年12月25日：配当性向は、同じ期の配当と1株利益で出す。数字は作ったもの。"""
+    import generate as g
+    from datetime import date as _d
+    prev = _fy('2025-03-31', '2025-05-10', EPS=400, DivAnn=100, NP=4000, DivTotalAnn=1000, PayoutRatioAnn=0.25)
+    now = _fy('2026-03-31', '2026-05-10', EPS=100, DivAnn=None, NP=4000, DivTotalAnn=1600, PayoutRatioAnn=0.4)
+    sp = [(_d(2025, 9, 29), 0.25)]                                   # 期の途中に 1株→4株
+    q = [{'Date': '2025-09-29', 'AdjustmentFactor': 0.25}]
+    v = g.payout_ratio_pct([prev, now], sp, q)
+    check('性向1：分割の期は、前の期の配当（25％になる）ではなく会社の発表の40％', v is not None and abs(v - 40.0) < 1e-9, str(v))
+    now2 = {**now, 'PayoutRatioAnn': ''}
+    v = g.payout_ratio_pct([prev, now2], sp, q)
+    check('性向2：発表の値がなければ、配当金の総額÷純利益', v is not None and abs(v - 40.0) < 1e-9, str(v))
+    now3 = {**now2, 'DivTotalAnn': ''}
+    v = g.payout_ratio_pct([prev, now3], sp, q)
+    check('性向3：どちらもなければ、これまでの計算（None にして素通りさせない）', v is not None and abs(v - 25.0) < 1e-9, str(v))
+    plain = _fy('2026-03-31', '2026-05-10', EPS=100, DivAnn=45, NP=4000, PayoutRatioAnn=0.99)
+    v = g.payout_ratio_pct([prev, plain], [], [])
+    check('性向4：分割のない期は、これまでどおり年間配当÷1株利益', v is not None and abs(v - 45.0) < 1e-9, str(v))
+    after = [(_d(2026, 9, 29), 0.5)]                                 # 開示のあとの分割は、配当と1株利益の両方が半分になる
+    v = g.payout_ratio_pct([prev, plain], after, [{'Date': '2026-09-29', 'AdjustmentFactor': 0.5}])
+    check('性向5：開示のあとの分割では変わらない', v is not None and abs(v - 45.0) < 1e-9, str(v))
+    loss = {**plain, 'EPS': '-10'}
+    check('性向6：1株利益が0以下なら None', g.payout_ratio_pct([prev, loss], [], []) is None)
 
 
 def _st(doc, per, disc, fy_end, f=None, nx=None, nxt_fy=None, t='15:00'):
@@ -561,6 +644,9 @@ if __name__ == '__main__':
     test_switch_from_legacy()
     test_frozen_dividends()
     test_frozen_fingerprint()
+    test_frozen_v2_start()
+    test_same_period_once()
+    test_payout_same_year()
     test_d1_revision()
     test_stmts_cache_saved_at()
     test_health_check_price_basis()

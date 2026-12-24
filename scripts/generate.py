@@ -704,17 +704,26 @@ def check_dividend_history(div_history: list[float], code: str) -> tuple[bool | 
 # ============================================================================
 
 def extract_annual_metric(statements: list[dict[str, Any]], key: str) -> list[float]:
-    """財務一覧から年度単位の指定指標を時系列で抽出。"""
-    annual = []
+    """財務一覧から年度単位の指定指標を時系列で抽出。
+
+    同じ期の開示が2つ以上あるとき（訂正・IFRS への切り替え・有価証券報告書の時期の再開示など）は、
+    あとで開示した方だけを使う（同じ期を2回数えない）。2026年12月25日に直した（12月8日に見つけた）：それまでは同じ期を2回数えていたので、
+    「過去5期」の安定の判定が3〜4期しか見ておらず、直近の期が2回あると営業利益の前期比が0％になって売る合図が立たなかった。
+    配当（extract_annual_dividends）は11月6日に同じ直しをしてある。過去の検証（yield_backtest.py）の売る合図は、
+    もとから「期末が違う直前の期」と比べている。
+    """
+    by_period: dict[date, tuple[tuple[date, str, str], float]] = {}
     for s in statements:
         if s.get('CurPerType') not in ('FY', '4Q'):
             continue
         v = safe_float(s.get(key))
         period = parse_date(s.get('CurPerEn'))
-        if v is not None and period is not None:
-            annual.append((period, v))
-    annual.sort(key=lambda x: x[0])
-    return [v for _, v in annual]
+        if v is None or period is None:
+            continue
+        k = _disc_key(s)
+        if period not in by_period or k >= by_period[period][0]:
+            by_period[period] = (k, v)
+    return [by_period[p][1] for p in sorted(by_period)]
 
 
 def check_stability(values: list[float]) -> bool | None:
@@ -1392,7 +1401,7 @@ def safety_margin(statements: list[dict[str, Any]], market_cap_oku: float, secto
     if sector33 in SAFETY_FIN_S33 or not market_cap_oku or market_cap_oku <= 0:
         return None
     fy = _sorted_fy_statements(statements)
-    ops = [safe_float(x.get('OP')) for x in fy[:2]]
+    ops = extract_annual_metric(statements, 'OP')[-2:]      # 2026年12月25日：同じ期の出し直しや、予想の修正だけの行を数えない
     op_f = None
     fy_end = parse_date(fy[0].get('CurFYEn') or fy[0].get('CurPerEn')) if fy else None
     for x in sorted(statements, key=lambda q: q.get('DiscDate') or '', reverse=True):
@@ -1806,6 +1815,43 @@ def get_latest_payout_ratio(statements: list[dict[str, Any]]) -> float | None:
     return None
 
 
+def payout_ratio_pct(
+    statements: list[dict[str, Any]],
+    events: list[tuple[date, float]],
+    quotes_sorted: list[dict[str, Any]] | None,
+) -> float | None:
+    """直近の通期の配当性向（%）。配当と1株利益を、同じ期の同じ決算短信から取る。
+
+    2026年12月25日に直した：期の途中で株式分割・併合があった期は、短信の年間配当（DivAnn）が空欄になるか、分割前の中間配当だけが
+    載る。それまでは、空欄のときに「前の期の配当」を「今期の1株利益」で割っていた（作った例：前の期の100円×0.25÷今期の100円＝25％、
+    会社の発表は40％）。こういう期は、会社が短信に載せた配当性向（PayoutRatioAnn。0.402 の形）を使い、なければ、配当金の総額÷純利益で出す。
+    どちらもない期は、これまでの計算に戻す（None にすると「データなし」で通過になるため）。1株利益が0以下なら None（条件7で落ちる）。
+    """
+    fys = _sorted_fy_statements(statements)
+    fy = next((s for s in fys if safe_float(s.get('EPS')) is not None), None)
+    eps = safe_float(fy.get('EPS')) if fy else None
+    if fy is None or eps is None or eps <= 0:
+        return None
+    disc = parse_date(fy.get('DiscDate')) or parse_date(fy.get('CurPerEn'))
+    eps_adj = eps * cumulative_adj_factor_after(quotes_sorted, disc)
+    same = actual_dps_adjusted(fy, events)          # 期の途中で分割・併合した期と、年間配当が空欄の期は None
+    if same is not None:
+        return same / eps_adj * 100.0
+    rate, total, np_ = safe_float(fy.get('PayoutRatioAnn')), safe_float(fy.get('DivTotalAnn')), safe_float(fy.get('NP'))
+    if rate is not None and rate >= 0:
+        return rate * 100.0
+    if total is not None and np_ is not None and np_ > 0:
+        return total / np_ * 100.0
+    for s in fys:                                   # これまでの計算：年間配当がある、いちばん新しい期の額で割る
+        raw = safe_float(s.get('DivAnn'))
+        if raw is not None:
+            v = actual_dps_adjusted(s, events)
+            if v is None:
+                v = raw * cumulative_adj_factor_after(quotes_sorted, parse_date(s.get('DiscDate')) or parse_date(s.get('CurPerEn')))
+            return v / eps_adj * 100.0
+    return None
+
+
 def get_equity_ratio_latest(statements: list[dict[str, Any]]) -> float | None:
     """
     最新の自己資本比率 (EqAR, decimal形式 0.5 = 50%)。
@@ -2041,28 +2087,10 @@ def process_stock(
     pbr = (price / bps) if (bps is not None and bps > 0) else None
     per_pbr = (per * pbr) if (per is not None and pbr is not None) else None
 
-    # --- 配当性向: 分割調整した DPS と EPS から計算 (両方とも分割調整済み) ---
-    # ただし DivAnn (実績) と forecast_dps は別の disclosure 由来の場合があるので慎重に
-    # 直近FYの DivAnn / EPS で計算する (両方とも同じ disclosure からとれば調整不要だが、念のため別々に取得)
-    div_actual_raw, div_actual_date = get_latest_full_year_metric_with_date(statements, 'DivAnn')
-    if div_actual_raw is not None and eps_raw is not None and eps_raw > 0:
-        # 同じ FY disclosure 内で計算する (分割調整は両方とも同じ係数なので相殺)
-        # → 直接 raw 値で計算 OK
-        # ただし div_actual_raw と eps_raw が異なる FY から来ている場合に備えて、
-        # それぞれ調整してから割り算する
-        # 2026年11月6日：配当は「期末の7日前」の基準で直す（V3）。EPS は決算短信で分割後の基準に
-        # 直して載ることが多いので、開示日の基準のまま（これまでどおり）
-        div_for_payout = None
-        for _s in _sorted_fy_statements(statements):
-            if safe_float(_s.get('DivAnn')) is not None:
-                div_for_payout = actual_dps_adjusted(_s, split_ev)
-                break
-        if div_for_payout is None:
-            div_for_payout = div_actual_raw * cumulative_adj_factor_after(quotes_sorted, div_actual_date)
-        eps_for_payout = eps  # already adjusted
-        payout = (div_for_payout / eps_for_payout) * 100.0 if (eps_for_payout and eps_for_payout > 0) else None
-    else:
-        payout = None
+    # --- 配当性向: 同じ期の配当と1株利益から計算（分割・併合があった期は、会社が短信に載せた値）---
+    # 2026年11月6日：配当は「期末の7日前」の基準で直す（V3）。EPS は決算短信で分割後の基準に直して載ることが多いので、開示日の基準のまま
+    # 2026年12月25日：期の途中で分割・併合した期に、前の期の配当を今期の EPS で割っていたのを直した（payout_ratio_pct）
+    payout = payout_ratio_pct(statements, split_ev, quotes_sorted)
 
     equity_ratio = get_equity_ratio_latest(statements)
 
