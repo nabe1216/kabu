@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-25T03:37:38+09:00",
+ "generated_at": "2026-12-25T12:17:15+09:00",
  "date": "2026-12-25",
  "ok": false,
  "warnings": [
@@ -12,8 +12,8 @@
   "counts": {
    "pass": 96,
    "buy": 422,
-   "emergency": 119,
-   "cut": 38
+   "emergency": 123,
+   "cut": 37
   },
   "processed": {
    "universe": 969,
@@ -40,7 +40,7 @@
    "engine_version": 4
   },
   "overweight": [],
-  "run_minutes": 70.5,
+  "run_minutes": 61.0,
   "big_files": []
  }
 }
