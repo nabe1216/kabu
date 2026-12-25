@@ -498,6 +498,56 @@ def test_d1_revision():
           str(g.forecast_dps_v3([fy2, rv2], ev)))
 
 
+def test_split_year_forecast():
+    """期の途中で分割した会社の年間の予想（2026年12月26日）。数字はすべて作ったもの。"""
+    import generate as g
+    ev = [(date(2026, 9, 29), 0.5)]                       # 1株→2株（効力 10月1日・権利落ち 9月29日）
+    fy = _st('FYFinancialStatements_Consolidated_JP', 'FY', '2026-05-13', '2026-03-31', nxt_fy='2027-03-31')
+    fy.update({'DivAnn': '150.0', 'NxFDiv2Q': '80.0', 'NxFDivFY': '40.0'})      # 分割を決めていて、来期の年間は「－」
+    q2 = _st('2QFinancialStatements_Consolidated_JP', '2Q', '2026-11-13', '2027-03-31')
+    q2.update({'CurPerEn': '2026-09-30', 'Div2Q': '100.0', 'FDivFY': '55.0'})
+    v = g.forecast_dps_v3([fy, q2], ev)
+    check('途中分割1：中間（分割前100円）÷2＋期末（分割後55円）＝105円（前の期の実績150円÷2＝75円にさかのぼらない）', v == 105.0, str(v))
+    v = g.forecast_dps_v3([fy], ev)
+    check('途中分割2：本決算の短信の来期の予想も、同じように足す（80÷2＋40＝80円）', v == 80.0, str(v))
+    v = g.forecast_dps_v3([fy, q2], [])
+    check('途中分割3：分割の記録がまだないときは、これまでどおり直近の実績（150円）', v == 150.0, str(v))
+    rv = _st('DividendForecastRevision', 'FY', '2026-12-10', '2027-03-31')
+    rv.update({'CurPerEn': '2027-03-31', 'FDiv2Q': '100.0', 'FDivFY': '60.0'})
+    v = g.forecast_dps_v3([fy, q2, rv], ev)
+    check('途中分割4：あとから出た修正も、年間が空欄のまま使う（100÷2＋60＝110円）', v == 110.0, str(v))
+    rv2 = _st('DividendForecastRevision', 'FY', '2026-08-25', '2027-03-31')
+    rv2.update({'CurPerEn': '2027-03-31', 'FDiv2Q': '90.0', 'FDivFY': '45.0'})
+    v = g.forecast_dps_v3([fy, q2, rv2], ev)
+    check('途中分割5：短信より前の修正は使わない', v == 105.0, str(v))
+    half = dict(q2); half.pop('FDivFY')
+    v = g.forecast_dps_v3([fy, half], ev)
+    check('途中分割6：期末の予想が未定なら足さない（1つ前の、本決算の短信の予想80円）', v == 80.0, str(v))
+    old = [(date(2025, 3, 28), 0.5)]
+    v = g.forecast_dps_v3([fy, q2], old)
+    check('途中分割7：分割がこの期の外なら足さない', v == 150.0, str(v))
+    q2n = dict(q2); q2n.update({'FDivAnn': '200.0', 'FDivFY': '100.0'})
+    v = g.forecast_dps_v3([fy, q2n], [])
+    check('途中分割8：年間の予想が載っていれば、それを使う', v == 200.0, str(v))
+    qq = _st('3QFinancialStatements_Consolidated_JP', '3Q', '2026-11-05', '2026-12-31')
+    qq.update({'CurPerEn': '2026-09-30', 'Div1Q': '30.0', 'Div2Q': '30.0', 'Div3Q': '16.0', 'FDivFY': '16.0'})
+    v = g.forecast_dps_v3([qq], [(date(2026, 6, 29), 0.5)])
+    check('途中分割9：年4回の配当も、基準日ごとに直して足す（30÷2＋30÷2＋16＋16＝62円）', v == 62.0, str(v))
+
+
+def test_reissued_fy():
+    """同じ期の本決算を出し直した会社（訂正・国際会計基準での出し直し）は、あとの1株利益・1株純資産を使う（2026年12月26日）。"""
+    import generate as g
+    a = {'CurPerType': 'FY', 'CurPerEn': '2026-03-31', 'CurFYEn': '2026-03-31', 'DiscDate': '2026-05-20', 'EPS': '500', 'BPS': '3000', 'DivAnn': '150', 'DocType': 'FYFinancialStatements_Consolidated_JP'}
+    b = dict(a, DiscDate='2026-06-26', EPS='300', BPS='4000', DocType='FYFinancialStatements_Consolidated_IFRS')
+    for lab, st in (('古い順', [a, b]), ('新しい順', [b, a])):
+        check(f'出し直し1：1株利益・1株純資産は、あとで開示した方（{lab}で渡しても同じ）',
+              g.get_latest_full_year_metric(st, 'EPS') == 300.0 and g.get_latest_full_year_metric(st, 'BPS') == 4000.0)
+        check(f'出し直し2：配当性向も、あとで開示した方（150÷300＝50％。{lab}）', g.payout_ratio_pct(st, [], []) == 50.0, str(g.payout_ratio_pct(st, [], [])))
+    c = dict(b, EPS='', BPS='')
+    check('出し直し3：あとの開示が空欄なら、同じ期の前の開示の値', g.get_latest_full_year_metric([a, c], 'EPS') == 500.0)
+
+
 def test_stmts_cache_saved_at():
     import generate as g
     importlib.reload(g)
@@ -697,6 +747,8 @@ if __name__ == '__main__':
     test_wrong_year_label()
     test_payout_same_year()
     test_d1_revision()
+    test_split_year_forecast()
+    test_reissued_fy()
     test_stmts_cache_saved_at()
     test_health_check_price_basis()
     test_lookahead_guard()

@@ -1478,9 +1478,10 @@ def safety_margin(statements: list[dict[str, Any]], market_cap_oku: float, secto
 
 
 def _sorted_fy_statements(statements: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """FY/4Q の disclosure を CurPerEn 降順 (新しい順) に返す。"""
+    """FY/4Q の disclosure を CurPerEn 降順 (新しい順) に返す。同じ期なら、あとで開示した方（訂正・国際会計基準での出し直しなど）を先に。
+    2026年12月26日に直した：それまでは同じ期の並びが先に出た方からで、配当性向と PER×PBR だけ、出し直す前の1株利益を使っていた（5社）。"""
     fy_list = [s for s in statements if s.get('CurPerType') in ('FY', '4Q')]
-    fy_list.sort(key=lambda s: parse_date(s.get('CurPerEn')) or date.min, reverse=True)
+    fy_list.sort(key=lambda s: (parse_date(s.get('CurPerEn')) or date.min, _disc_key(s)), reverse=True)
     return fy_list
 
 
@@ -1607,6 +1608,38 @@ def actual_dps_adjusted(s: dict[str, Any], events: list[tuple[date, float]]) -> 
     return v * _factor_on_or_after(events, fe - timedelta(days=DIV_REC_DAYS))
 
 
+def split_year_forecast(s: dict[str, Any], events: list[tuple[date, float]]) -> float | None:
+    """期の途中で株式分割・併合をする期の、年間の予想配当（いまの株数の基準）。年間の予想の欄が空欄で、中間と期末が別々に載っているときに使う。
+
+    2026年12月26日に足した（キットの結果と会社ごとに突き合わせて見つけた。いまの対象で40社ほど）：期の途中で分割すると、中間配当は分割前・期末配当は
+    分割後の額になり、足せないので、会社は年間の予想を「－」にする。これまでは、前の予想か前の期の実績にさかのぼっていて、増配した会社の利回りを低く読んでいた。
+    それぞれの配当を、その基準日の DIV_REC_DAYS 日前からあとの分割・併合で、いまの基準に直して足す。
+    中間の基準日の前後から期末までに、分割・併合の記録がない会社は、空欄の理由が分からないので None（これまでどおり前の予想にさかのぼる）。
+    """
+    fe = _forecast_target_fy(s)[1]
+    if fe is None or not events:
+        return None
+    rec = timedelta(days=DIV_REC_DAYS)
+    if not any(_months_before(fe, 6) - rec <= d < fe - rec for d, _f in events):
+        return None
+    nxt = s.get('CurPerType', '') in ('FY', '4Q') and not _is_forecast_revision(s)      # 本決算の短信は、来期の予想の欄を見る
+
+    def one(q: str) -> float | None:
+        if nxt:
+            return safe_float(s.get(f'NxFDiv{q}'))
+        done = safe_float(s.get(f'Div{q}')) if q != 'FY' else None                      # もう決まった額があれば、そちら
+        return done if done is not None else safe_float(s.get(f'FDiv{q}'))
+
+    if one('2Q') is None or one('FY') is None:
+        return None
+    total = 0.0
+    for q, months in (('1Q', 9), ('2Q', 6), ('3Q', 3), ('FY', 0)):
+        v = one(q)
+        if v is not None:
+            total += v * _factor_on_or_after(events, _months_before(fe, months) - rec)
+    return total
+
+
 def forecast_dps_timeline(
     statements: list[dict[str, Any]], events: list[tuple[date, float]],
 ) -> dict[int, float]:
@@ -1624,6 +1657,12 @@ def forecast_dps_timeline(
             continue
         per = s.get('CurPerType', '')
         v = safe_float(s.get('NxFDivAnn')) if per in ('FY', '4Q') else safe_float(s.get('FDivAnn'))
+        if safe_float(s.get('FDivAnn')) is None and safe_float(s.get('NxFDivAnn')) is None:
+            mix = split_year_forecast(s, events)          # 年間が空欄で、中間と期末が分割の前後に分かれている期（もう今の基準の値）
+            if mix is not None and mix > 0:
+                out[i] = mix
+                prev = mix
+                continue
         if v is None or v <= 0:
             for key in ('FDivAnn', 'NxFDivAnn'):
                 v = safe_float(s.get(key))
@@ -1738,7 +1777,8 @@ def _pass1_order_key(s: dict[str, Any]) -> tuple:
 _FORECAST_CONFLICTS: list[dict[str, Any]] = []   # 同じ日時に違う値の予想の修正（記録して確認に回す）
 
 
-def newer_dividend_revision(statements: list[dict[str, Any]], i: int) -> int | None:
+def newer_dividend_revision(statements: list[dict[str, Any]], i: int,
+                            events: list[tuple[date, float]] | None = None) -> int | None:
     """D1（2026年11月）：位置 i の短信の配当予想より後に出た、同じ期についての「予想の修正」のお知らせの位置。なければ None。
     - 対象：DocType に revision か forecast を含む行（配当予想の修正・業績予想の修正）。CurPerType は問わない
       （2Q 型の業績修正の行にも年間配当の予想が入ることがある。FDivAnn は年間の予想なので、型で分けない）
@@ -1747,6 +1787,7 @@ def newer_dividend_revision(statements: list[dict[str, Any]], i: int) -> int | N
     - いちばん新しく出たもの（日付 → 時刻）。まったく同じ日時に違う値が2つあれば「競合」として _FORECAST_CONFLICTS に
       記録し、ひとまず小さい方を使う（正しい方を決める根拠ではなく、利回りを高く読まないための置き方。2026年11月の
       キャッシュでは0件。開示番号は開示の順を保証しないので、順番には使わない）
+    - events（分割・併合の記録）を渡すと、年間が空欄でも、中間と期末が分割の前後に分かれて載っている修正を使う（split_year_forecast）
     これまでは修正の行を1回目の探索で使わず、次の短信まで古い予想を使っていた。"""
     tgt = _forecast_target_fy(statements[i])
     if tgt[1] is None:
@@ -1757,6 +1798,8 @@ def newer_dividend_revision(statements: list[dict[str, Any]], i: int) -> int | N
         if j == i or not _is_forecast_revision(r):
             continue
         v = safe_float(r.get('FDivAnn'))
+        if v is None and events:
+            v = split_year_forecast(r, events)
         if v is None or v < 0 or not _same_fy(_forecast_target_fy(r), tgt):
             continue
         k = _disc_key(r)[:2]
@@ -1832,14 +1875,17 @@ def forecast_dps_v3(statements: list[dict[str, Any]], events: list[tuple[date, f
             continue
         f = safe_float(s.get(key))
         if f is not None and f >= 0:      # 2026年11月：短信の0円も無配の予想として使う（東証の記載：未定は「－」、無配は「0円00銭」）
-            j = newer_dividend_revision(statements, i)        # D1：あとから出た同じ期の予想の修正
+            j = newer_dividend_revision(statements, i, events)        # D1：あとから出た同じ期の予想の修正
             if j is not None:
                 return 0.0 if safe_float(statements[j].get('FDivAnn')) == 0 else tl.get(j)
             return 0.0 if f == 0 else tl.get(i)
         if f is None:                     # 2026年11月24日（GPT のレビュー）：短信の予想が空欄（未定）でも、そのあとに出た
-            j = newer_dividend_revision(statements, i)        # 同じ期の予想の修正があれば使う（0円も）。なければ前の短信へ進む
+            j = newer_dividend_revision(statements, i, events)        # 同じ期の予想の修正があれば使う（0円も）。なければ前の短信へ進む
             if j is not None:
                 return 0.0 if safe_float(statements[j].get('FDivAnn')) == 0 else tl.get(j)
+            mix = split_year_forecast(s, events)              # 2026年12月26日：期の途中で分割した会社（年間が空欄・中間と期末は載っている）
+            if mix is not None:
+                return mix
     for i in order:                      # Pass 2：FDivAnn / NxFDivAnn のどちらか（実績の出ている期より後の期）
         s = statements[i]
         if any((safe_float(s.get(k)) or 0) > 0 and _is_future_target(s, k, latest_fy) for k in ('FDivAnn', 'NxFDivAnn')):
