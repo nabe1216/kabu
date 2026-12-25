@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-26T03:30:54+09:00",
+ "generated_at": "2026-12-26T04:41:53+09:00",
  "date": "2026-12-26",
  "ok": false,
  "warnings": [
@@ -10,8 +10,8 @@
  ],
  "checks": {
   "counts": {
-   "pass": 98,
-   "buy": 429,
+   "pass": 100,
+   "buy": 434,
    "emergency": 123,
    "cut": 37
   },
@@ -40,7 +40,7 @@
    "engine_version": 4
   },
   "overweight": [],
-  "run_minutes": 73.1,
+  "run_minutes": 63.2,
   "big_files": []
  }
 }
