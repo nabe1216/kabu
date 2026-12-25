@@ -2622,7 +2622,35 @@ SZ_PARTS = {
     "long_size3": ("au_lx,sz_k3,sz_k2,sz_kf", "0,6,12,24"),
     "long_size4": ("au_lx,sz_big,sz_small,sz_l500," + ",".join(f"sz_r{i_:02d}" for i_ in range(1, 13)), "0"),
 }
-SZ_SHORT = {"au_lx": "L_x 読者版（いまの決まり）", "au_mg3": "M_g3 本番に近い形", "sz_big": "Z1 組の中は大きい順", "sz_small": "Z2 組の中は小さい順（逆）",
+# ── 2026年12月25日の夜：決算の数え方（②売上・③営業利益・④純利益の安定）を、本番の直し（generate.py の c2d2c0a・4128731）とキットに合わせて、20年分を計算し直す（long_bank）。
+#   計画は bank_fix_plan_2026-12-25（結果を見る前に保存）。変えるのは、買ってよい会社の②③④だけ。値を変えて探すことはしない ──
+#   ① いちばん新しい期にその数字がなければ判定なし（銀行などを、昔の営業利益で落とさない）。いまから切れ目なく続く期だけを見る
+#   ② 同じ期の決算が2回以上出ていれば、あとの開示だけを1回と数える
+#   F ①②とも ／ F1 ①だけ ／ F2 ②だけ ／ F-N 金融4業種を買わない（参考） ／ ほかは long_size と同じ形を F の上に載せたもの
+_BK_LX = dict(_AU_LX, screen_col="screen_lx_fx")
+VARIANTS.update({
+    "bk_lx": _lab_rule("F L_x＋決算の数え方を直した形（①いちばん新しい期に数字がなければ判定なし・②同じ期は1回）", **_BK_LX),
+    "bk_s": _lab_rule("F1 L_x＋①だけ", **dict(_AU_LX, screen_col="screen_lx_fs")),
+    "bk_d": _lab_rule("F2 L_x＋②だけ", **dict(_AU_LX, screen_col="screen_lx_fd")),
+    "bk_big": _lab_rule("F-Z1 F＋同じ組の中は時価総額の大きい順", **dict(_BK_LX, measure="mcap_big")),
+    "bk_l500": _lab_rule("F-Z3 F＋大型・中型だけ買う（Core30・Large70・Mid400）", **dict(_BK_LX, uni_col="in_uni_l500")),
+    "bk_nofin": _lab_rule("F-N F＋金融4業種を買わない（参考）", **dict(_BK_LX, uni_col="in_uni_nofin4")),
+    "bk_k3": _lab_rule("F-K3 F＋同じ33業種は3社まで", **dict(_BK_LX, max_per_sector=3)),
+    "bk_k2": _lab_rule("F-K2 F＋同じ33業種は2社まで", **dict(_BK_LX, max_per_sector=2)),
+    "bk_kf": _lab_rule("F-KF F＋金融4業種を1つとみなして、どの業種も5社まで", **dict(_BK_LX, max_per_sector=5, sector_col="sector_fin1")),
+})
+for _i in range(1, 13):
+    VARIANTS[f"bk_r{_i:02d}"] = _lab_rule(f"F-R{_i:02d} F＋同じ組の中をでたらめな順", **dict(_BK_LX, shuffle="tier", seed=1000 + _i))
+del _i
+SZ_PARTS.update({
+    "long_bank1": ("au_lx,bk_lx,bk_s,bk_d,au_mg3", "0,6,12,24"),
+    "long_bank2": ("bk_lx,bk_k3,bk_k2,bk_kf", "0,6,12,24"),
+    "long_bank3": ("bk_lx,bk_big,bk_l500,bk_nofin", "0,6,12,24"),
+    "long_bank4": ("bk_lx,bk_big,bk_l500,bk_nofin," + ",".join(f"bk_r{i_:02d}" for i_ in range(1, 13)), "0"),
+})
+SZ_SHORT = {"bk_lx": "F 直した読者版", "bk_s": "F1 ①だけ直す", "bk_d": "F2 ②だけ直す", "bk_big": "F-Z1 組の中は大きい順", "bk_l500": "F-Z3 大型・中型だけ",
+            "bk_nofin": "F-N 金融を買わない（参考）", "bk_k3": "F-K3 同じ業種は3社まで", "bk_k2": "F-K2 同じ業種は2社まで", "bk_kf": "F-KF 金融をまとめ、どの業種も5社まで",
+            "au_lx": "L_x 読者版（いまの決まり）", "au_mg3": "M_g3 本番に近い形", "sz_big": "Z1 組の中は大きい順", "sz_small": "Z2 組の中は小さい順（逆）",
             "sz_l500": "Z3 大型・中型だけ", "sz_s1": "Z4 小さい側だけ（逆）", "sz_allbig": "Z5 組を使わず大きい順",
             "sz_k3": "K3 同じ業種は3社まで", "sz_k2": "K2 同じ業種は2社まで", "sz_kf": "KF 金融をまとめ、どの業種も5社まで"}
 # ── 2026年12月7日：持ち株の買い増しを、自分の取得単価で絞る。計画は cost_gate_plan_2026-12-07 ──
@@ -12468,14 +12496,243 @@ def long_size_diag(panel: pd.DataFrame, spans, horizon: int = 24) -> dict:
     return out
 
 
-def long_size_report(gf: pd.DataFrame, cond_cols: list, spans, panel: pd.DataFrame, nm: list, part: str) -> dict:
-    """時価総額の大きさと、同じ業種の数（2026年12月25日。計画は size_plan_2026-12-25）。両方の期間で並べる。"""
+BK_ACT = ("Sales", "OP", "OdP", "NP", "EPS", "BPS", "Eq", "TA", "DivAnn", "ShOutFY")      # 実績の出ている行か（generate.py の FY_ACTUAL_KEYS と同じ）
+BK_BREAK_DAYS = 550                                                                    # 期末と期末のあいだがこれより空いたら、そこで切る（同じ）
+BK_KEYS = ("sales", "op", "np")
+BK_INFO: dict = {}
+
+
+def bk_states(stmts: list[dict]) -> tuple[np.ndarray, dict]:
+    """long_bank（2026年12月25日）：本決算の開示のたびに、②③④の安定の判定を4通りで出す。その開示までに出ていた行だけを使う。
+    old … いままでの数え方（空欄を飛ばし、開示の行を1つずつ数える。fund_timeline と同じ） ／ fs … ①だけ ／ fd … ②だけ ／ fx … ①②とも（generate.py・キットと同じ）
+    戻り値：開示日（datetime64[ns] を整数にしたもの）と、{(key, 形): 1.0／0.0／空, ("op_none", 形): いちばん新しい期の営業利益がないか}"""
+    rows = []
+    for i_, st in enumerate(stmts or []):
+        if st.get("CurPerType") not in ("FY", "4Q"):
+            continue
+        d = pdate(st.get("DiscDate")) or pdate(st.get("CurPerEn"))
+        if d is None:
+            continue
+        raw, pe = str(st.get("CurPerEn") or "")[:10], pdate(st.get("CurPerEn"))
+        dt_ = str(st.get("DocType") or "").lower()
+        ns = pdate(st.get("NxtFYSt"))
+        if ns is not None and pe is not None and "revision" not in dt_ and "forecast" not in dt_:      # 期末の日付が1年前になっている行を直す
+            e_ = ns - timedelta(days=1)
+            if 300 < (e_ - pe).days < 430:
+                pe = e_
+        v = {}
+        for k in BK_KEYS:
+            v[k] = None
+            for nm in FUND_FIELDS[k]:
+                v[k] = fnum(st.get(nm))
+                if v[k] is not None:
+                    break
+        t_ = str(st.get("DiscTime") or "").strip()
+        rows.append((pd.Timestamp(d), t_ + ":00" if len(t_) == 5 else t_, str(st.get("DiscNo") or ""), i_, raw, pe, any(fnum(st.get(a_)) is not None for a_ in BK_ACT), v))
+    if not rows:
+        return np.array([], dtype="int64"), {}
+    # いままでの数え方：同じ日の行は1つにまとめる（各項目は、その日の最後の、空でない値）。並びは fund_timeline と同じ（開示日だけで並べる）
+    old_ = sorted(rows, key=lambda r_: r_[0])
+    days = sorted({r_[0] for r_ in rows})
+    merged = {d_: {k: None for k in BK_KEYS} for d_ in days}
+    for r_ in old_:
+        for k in BK_KEYS:
+            if r_[7][k] is not None:
+                merged[r_[0]][k] = r_[7][k]
+    new_ = sorted(rows, key=lambda r_: (r_[0], r_[1], r_[2], r_[3]))
+    out = {(k, m_): [] for k in BK_KEYS for m_ in ("old", "fs", "fd", "fx")}
+    out.update({("op_none", m_): [] for m_ in ("fs", "fx")})
+    nz = lambda r_: np.nan if r_ is None else float(r_)
+    hist = {k: [] for k in BK_KEYS}                      # いままで：開示の日ごとの値
+    byp = {k: {} for k in BK_KEYS}                       # 期ごとの、いちばん新しい開示の値
+    byday = {}                                           # 開示の日 → その日の（期, 値）の並び（①だけの形で使う）
+    for r_ in new_:
+        byday.setdefault(r_[0], []).append((r_[5], r_[7]))
+    ends, j_ = set(), 0
+    for n_d, d_ in enumerate(days, 1):
+        for k in BK_KEYS:
+            hist[k].append(merged[d_][k])
+        while j_ < len(new_) and new_[j_][0] <= d_:
+            r_ = new_[j_]
+            j_ += 1
+            if r_[5] is None:
+                continue
+            if r_[6]:
+                ends.add(r_[5])
+            for k in BK_KEYS:
+                if r_[7][k] is not None:
+                    byp[k][r_[5]] = r_[7][k]
+        # 期の並び：いちばん新しい期から、切れ目なく続く分
+        es, run = sorted(ends), []
+        for e_ in reversed(es):
+            if run and (run[-1] - e_).days > BK_BREAK_DAYS:
+                break
+            run.append(e_)
+        for k in BK_KEYS:
+            out[(k, "old")].append(nz(_stable(hist[k])))
+            out[(k, "fd")].append(nz(_stable([byp[k][e_] for e_ in sorted(byp[k])])))
+            ok_ = []
+            for e_ in run:
+                if e_ not in byp[k]:
+                    break
+                ok_.append(e_)
+            out[(k, "fx")].append(nz(_stable([byp[k][e_] for e_ in reversed(ok_)])))
+            ks_ = set(ok_)
+            seq = []                                     # ①だけ：使う期を絞ったうえで、開示の日ごとに1つずつ数える（いままでと同じ数え方）
+            for q_ in days[:n_d]:
+                vv = [b_[k] for a_, b_ in byday[q_] if a_ in ks_ and b_[k] is not None]
+                if vv:
+                    seq.append(vv[-1])
+            out[(k, "fs")].append(nz(_stable(seq)))
+            if k == "op":
+                for m_ in ("fs", "fx"):
+                    out[("op_none", m_)].append(1.0 if (run and run[0] not in byp["op"]) else 0.0)
+    return np.array([d_.value for d_ in days], dtype="int64"), {k_: np.array(v_, dtype=float) for k_, v_ in out.items()}
+
+
+def add_bank_columns(store: dict, panel: pd.DataFrame) -> pd.DataFrame:
+    """long_bank の列。計画は bank_fix_plan_2026-12-25。add_spec2_columns・add_size_columns のあとに呼ぶ。
+    screen_np_○ … 本番の8条件（免除なし）で②③④だけを数え直したもの ／ screen_lx_○ … 読者版の条件（○は old・fs・fd・fx）
+    in_uni_nofin4 … 対象のうち、銀行・証券・保険・その他金融を除いたもの"""
+    p = panel.reset_index(drop=True).copy()
+    n = len(p)
+    st_all = store.get("stmts", {}) or {}
+    keys = [(k, m_) for k in BK_KEYS for m_ in ("old", "fs", "fd", "fx")] + [("op_none", "fs"), ("op_none", "fx")]
+    arr = {k_: np.full(n, np.nan) for k_ in keys}
+    for code, g in p.groupby("code", sort=False):
+        dts_, stt = bk_states(st_all.get(code, []) or [])
+        if not len(dts_):
+            continue
+        k_ = np.searchsorted(dts_, g["date"].to_numpy(dtype="datetime64[ns]").astype("int64"), side="right") - 1
+        ok_ = k_ >= 0
+        rows_ = g.index.to_numpy()[ok_]
+        for kk in keys:
+            arr[kk][rows_] = stt[kk][k_[ok_]]
+    num = lambda c_: pd.to_numeric(p[c_], errors="coerce").to_numpy(dtype=float)
+    tri = lambda a_: np.isnan(a_) | (a_ > 0.5)
+    okd = num("ok_div")
+    rest = tri(okd) & p["scr_pay"].astype(bool).to_numpy() & p["scr_eq"].astype(bool).to_numpy() & p["scr_val"].astype(bool).to_numpy()
+    seen = ~p["v2_miss"].astype(bool).to_numpy() & ~p["fc_und"].astype(bool).to_numpy() & ~np.isnan(okd)
+    opnan = pd.to_numeric(p["op"], errors="coerce").isna().to_numpy()
+    for m_ in ("old", "fs", "fd", "fx"):
+        s_, o_, v_ = arr[("sales", m_)], arr[("op", m_)], arr[("np", m_)]
+        base = rest & tri(s_) & tri(o_) & tri(v_)
+        none_ = opnan if m_ in ("old", "fd") else (arr[("op_none", m_)] > 0.5)
+        p["screen_np_" + m_] = base
+        p["screen_lx_" + m_] = base & seen & ~np.isnan(s_) & ~np.isnan(v_) & (~np.isnan(o_) | none_)
+    sec = p["sector"].fillna("").astype(str)
+    p["fin4"] = sec.isin(FIN_SECTORS)
+    uni = p["in_uni_live"].fillna(False).astype(bool)
+    p["in_uni_nofin4"] = (uni & ~p["fin4"]).astype(bool)
+    bad_np = int((p["screen_np_old"].to_numpy() != p["screen_pass_np"].astype(bool).to_numpy()).sum())
+    bad_lx = int((p["screen_lx_old"].to_numpy() != p["screen_lx"].astype(bool).to_numpy()).sum())
+    BK_INFO.update({"rows": n, "bad_np": bad_np, "bad_lx": bad_lx})
+    log.info("  long_bank の列 … 直す前の数え方を作り直して、いままでの列と違った行：8条件 %d・読者版 %d（全 %d 行。0 なら、比べる土台は同じ）", bad_np, bad_lx, n)
+    return p
+
+
+def bk_cut_ahead(p: pd.DataFrame, calc: np.ndarray, horizon: int = 24) -> np.ndarray:
+    """その銘柄×月のあと horizon か月に、大きな減配（年間配当の実績が前の期より30％以上減・無配を含む）が見えたか（1／0／空＝最後まで見えない）。
+    数え方は long_size_diag と同じ。p は code・date の順に並んでいること。"""
+    n = len(p)
+    big = np.full(n, np.nan)
+    d_ = pd.to_datetime(p["date"])
+    mon = (d_.dt.year * 12 + d_.dt.month).to_numpy(dtype=np.int64)
+    dch = pd.to_numeric(p["div_chg"], errors="coerce").to_numpy(dtype=float)
+    codes = p["code"].astype(str).to_numpy()
+    st_ = np.r_[0, np.flatnonzero(codes[1:] != codes[:-1]) + 1] if n else np.array([], dtype=int)
+    en_ = np.r_[st_[1:], n] if n else np.array([], dtype=int)
+    for s0, e0 in zip(st_, en_):
+        if not calc[s0:e0].any():
+            continue
+        mm = mon[s0:e0]
+        for i in range(s0, e0):
+            if not calc[i]:
+                continue
+            m2 = mon[i] + horizon
+            j_hi = s0 + int(np.searchsorted(mm, m2, side="right"))
+            fut, cur = dch[i + 1:j_hi], dch[i]
+            new_ = ~np.isnan(fut) & ((fut != cur) if not np.isnan(cur) else True)
+            full_ = j_hi - 1 > i and mon[j_hi - 1] == m2
+            big[i] = 1.0 if (new_ & (fut <= -0.30)).any() else (0.0 if full_ else np.nan)
+    return big
+
+
+def long_bank_diag(panel: pd.DataFrame, spans, horizon: int = 24) -> dict:
+    """数えるだけの表（成績には使わない）。会社名・コードは出さない。
+    A 年ごとの、買い候補（対象・読者版の条件・予想の利回り3％以上・印なし）の数と、上から20社の中の金融の数を、直す前と直したあとで並べる
+    B 直したあとの候補を金融と金融以外に分けて、そのあと24か月の大きな減配の割合を比べる"""
     os_, rs_ = spans
-    print(f"\n【時価総額の大きい会社を選んだ方がいいか・同じ業種の数を絞るとどうなるか】（{part}。基準は結果を見る前に決めたもの。計画は size_plan_2026-12-25）")
+    p = panel[["date", "code", "yield", "div_chg", "fin4", "in_uni_live", "tier_pit_grow3", "screen_lx_old", "screen_lx_fs", "screen_lx_fd", "screen_lx_fx",
+               "div_cut10", "op_cut20"]].copy()
+    p["date"] = pd.to_datetime(p["date"])
+    p = p.sort_values(["code", "date"]).reset_index(drop=True)
+    y = pd.to_numeric(p["yield"], errors="coerce")
+    emg = (pd.to_numeric(p["div_cut10"], errors="coerce").fillna(0) > 0) | (pd.to_numeric(p["op_cut20"], errors="coerce").fillna(0) > 0)
+    can = p["in_uni_live"].fillna(False).astype(bool) & (y >= 3.0) & ~emg
+    out = {"A": {}, "B": {}, "check": dict(BK_INFO)}
+    print(f"\n  ■ 比べる土台の確かめ … 直す前の数え方を作り直して、いままでの列と違った行：8条件 {BK_INFO.get('bad_np')}・読者版 {BK_INFO.get('bad_lx')}（全 {BK_INFO.get('rows', 0):,} 行）")
+    print("\n  ■ A. 買い候補の数（月の平均）と、上から20社（組の順 → 利回りの高い順）の中の金融の数")
+    print(f"    {'年':<6}{'直す前':>7}{'①だけ':>7}{'②だけ':>7}{'直した':>7}{'入れ替わった':>8}{'候補の金融 前→後':>14}{'上から20社の金融 前→後':>18}")
+    yr = p["date"].dt.year
+    o_ = p["tier_pit_grow3"].astype(str).map({"S": 0, "A": 1}).fillna(2).astype(int)
+    top = {}
+    for m_ in ("old", "fx"):
+        c_ = p[can & p["screen_lx_" + m_]].assign(_o=o_, _y=y).sort_values(["date", "_o", "_y"], ascending=[True, True, False])
+        top[m_] = c_.groupby("date").head(20).groupby("date")["fin4"].agg(["sum", "size"])
+    for y_ in sorted(yr.unique()):
+        w_ = (yr == y_)
+        nm_ = max(1, int(p.loc[w_, "date"].nunique()))
+        cnt = {m_: float((w_ & can & p["screen_lx_" + m_]).sum() / nm_) for m_ in ("old", "fs", "fd", "fx")}
+        if cnt["old"] == 0 and cnt["fx"] == 0:
+            continue
+        chg = float((w_ & can & (p["screen_lx_old"] != p["screen_lx_fx"])).sum() / nm_)
+        fin = {m_: float((w_ & can & p["screen_lx_" + m_] & p["fin4"]).sum() / nm_) for m_ in ("old", "fx")}
+        tp = {m_: float(top[m_].loc[top[m_].index.year == y_, "sum"].mean()) for m_ in ("old", "fx")}
+        out["A"][int(y_)] = {**cnt, "chg": chg, "fin_old": fin["old"], "fin_fx": fin["fx"], "top_old": tp["old"], "top_fx": tp["fx"]}
+        print(f"    {int(y_):<6}{cnt['old']:>8.1f}{cnt['fs']:>8.1f}{cnt['fd']:>8.1f}{cnt['fx']:>8.1f}{chg:>10.1f}{fin['old']:>12.1f} → {fin['fx']:<5.1f}{tp['old']:>14.1f} → {tp['fx']:<5.1f}")
+    cand = (can & p["screen_lx_fx"]).to_numpy()
+    p["_big"] = bk_cut_ahead(p, cand, horizon)
+    oos_lo = min(pd.Timestamp(s.split("〜")[0]) for s in os_) if os_ else None
+    rec_lo = pd.Timestamp(rs_[-1].split("〜")[0]) if rs_ else None
+    rec_hi = p["date"].max() - pd.DateOffset(months=horizon)
+    per = {}
+    if oos_lo is not None:
+        per["一度も見ていない期間"] = (p["date"] >= oos_lo) & (p["date"] <= pd.Timestamp(LONG_OOS_END))
+    if rec_lo is not None and rec_hi > rec_lo:
+        per["最近"] = (p["date"] >= rec_lo) & (p["date"] <= rec_hi)
+    print(f"\n  ■ B. そのあと{horizon}か月の大きな減配（3割以上・無配）の割合：金融と金融以外（直したあとの買い候補）")
+    for pn_, pm_ in per.items():
+        r_ = {}
+        for nm_, mk_ in (("金融", p["fin4"]), ("金融以外", ~p["fin4"])):
+            sub = p.loc[cand & (pm_ & mk_).to_numpy()]
+            r_[nm_] = {"n": int(len(sub)), "co": int(sub["code"].nunique()), "big": float(sub["_big"].mean() * 100) if len(sub) else float("nan")}
+        a_, b_ = r_["金融"], r_["金融以外"]
+        if min(a_["co"], b_["co"]) < 30 or min(a_["n"], b_["n"]) < 300:
+            v_ = "数が少なく決められない"
+        else:
+            hi, lo, w_ = (a_["big"], b_["big"], "金融") if a_["big"] >= b_["big"] else (b_["big"], a_["big"], "金融以外")
+            v_ = f"{w_}の方が、はっきり多い" if (hi - lo >= 3.0 and (lo <= 0 or hi / lo >= 2.0)) else "はっきりした差はない"
+        r_["判定"] = v_
+        out["B"][pn_] = r_
+        print(f"    〈{pn_}〉金融 {a_['big']:.1f}％（{a_['co']}社・{a_['n']:,}件） ／ 金融以外 {b_['big']:.1f}％（{b_['co']}社・{b_['n']:,}件） → {v_}")
+    return out
+
+
+def long_size_report(gf: pd.DataFrame, cond_cols: list, spans, panel: pd.DataFrame, nm: list, part: str) -> dict:
+    """時価総額の大きさと、同じ業種の数（2026年12月25日。計画は size_plan_2026-12-25）。両方の期間で並べる。
+    long_bank（2026年12月25日の夜。計画は bank_fix_plan_2026-12-25）も同じ表で出す。比べる相手は、long_bank1 は直す前の L_x、2〜4 は直した F。"""
+    os_, rs_ = spans
+    bank = part.startswith("long_bank")
+    if bank:
+        print(f"\n【決算の数え方を直して、20年分を計算し直す】（{part}。基準は結果を見る前に決めたもの。計画は bank_fix_plan_2026-12-25。比べる相手は {'直す前の L_x' if part == 'long_bank1' else '直した F'}）")
+    else:
+        print(f"\n【時価総額の大きい会社を選んだ方がいいか・同じ業種の数を絞るとどうなるか】（{part}。基準は結果を見る前に決めたもの。計画は size_plan_2026-12-25）")
     print("  判定の言葉 … 良い：85％以上の条件で上回り平均 +1.0pt 以上／悪い：85％以上の条件で下回る／同じくらい：平均 −0.5pt 以上・いちばん悪い差 −1.0pt 以上／ほかは決められない")
     print("  多少の差 … 平均の差 −0.3pt 以上・いちばん悪い差 −2.0pt 以上・評価額の平均の差 −0.3pt 以上")
     res = {}
-    base = VARIANTS["au_lx"]["label"]
+    base_n = "bk_lx" if (bank and part != "long_bank1") else "au_lx"
+    base = VARIANTS[base_n]["label"]
     for pn_, ws_ in (("一度も見ていない期間（〜2018年7月）", os_), ("最近（2018年8月〜）", rs_)):
         g_ = gf[gf["期間"].isin(ws_)]
         if g_.empty:
@@ -12493,12 +12750,12 @@ def long_size_report(gf: pd.DataFrame, cond_cols: list, spans, panel: pd.DataFra
             if h_.empty or L_ not in pl.columns:
                 continue
             s_ = _ln_stats(h_)
-            if n_.startswith("sz_r"):
+            if n_.startswith(("sz_r", "bk_r")):
                 rnd.append(L_)
                 continue
             ln_ = (f"    {SZ_SHORT.get(n_, n_):<28}{s_['cl']:>7.1f}％{s_['mn']:>9.1f}％{s_['ev']:>7.1f}％{s_['dd']:>8.1f}％{s_['div']:>8.2f}％"
                    f"{h_['平均保有銘柄'].mean():>6.1f}{h_['1306比率'].mean():>6.0f}％{s_['emg']:>9.2f}回")
-            if n_ != "au_lx" and base in pl.columns:
+            if n_ != base_n and base in pl.columns:
                 d_, dm_ = (pl[L_] - pl[base]).dropna(), (pm[L_] - pm[base]).dropna()
                 j_, jm_ = _ln_cat(d_), _ln_cat(dm_)
                 jj = j_ if j_ == jm_ else f"決められない（清算後「{j_}」・評価額「{jm_}」）"
@@ -12510,10 +12767,15 @@ def long_size_report(gf: pd.DataFrame, cond_cols: list, spans, panel: pd.DataFra
             print(f"    でたらめな順（同じ組の中だけ・{len(rnd)}通り・一括だけ）… 窓ごとの平均の年率 {pl[rnd].mean().min():.1f}〜{pl[rnd].mean().max():.1f}％（真ん中 {pl[rnd].mean().median():.1f}％）")
             for n_ in nm:
                 L_ = VARIANTS[n_]["label"]
-                if n_.startswith("sz_r") or L_ not in pl.columns:
+                if n_.startswith(("sz_r", "bk_r")) or L_ not in pl.columns:
                     continue
                 w_ = pl[rnd].lt(pl[L_], axis=0).mean(axis=1)
                 print(f"      {SZ_SHORT.get(n_, n_):<28}でたらめを上回った割合（窓の平均） {w_.mean() * 100:.0f}％ ・ 平均の差 {(pl[L_] - pl[rnd].mean(axis=1)).mean():+.2f}pt")
+    if part == "long_bank1":
+        try:
+            res["diag"] = long_bank_diag(panel, spans)
+        except Exception as e_:
+            log.exception("候補の数と、金融の減配の数を出せませんでした: %s", e_)
     if part == "long_size1":
         try:
             res["diag"] = long_size_diag(panel, spans)
@@ -24154,6 +24416,8 @@ def main() -> int:
         if getattr(args, "long_size", ""):
             for lb_ in lbs_:
                 panels[lb_] = add_size_columns(panels[lb_])
+                if args.long_size.startswith("long_bank"):
+                    panels[lb_] = add_bank_columns(store, panels[lb_])
         if getattr(args, "val_exit", False):
             # 2026年12月6日：PER・PBR・利回りを、その会社の過去の水準と比べた列（期間で切る前に足す）
             for lb_ in lbs_:
