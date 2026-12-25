@@ -548,6 +548,29 @@ def test_reissued_fy():
     check('出し直し3：あとの開示が空欄なら、同じ期の前の開示の値', g.get_latest_full_year_metric([a, c], 'EPS') == 500.0)
 
 
+def test_reissue_after_split():
+    """分割のあとに、同じ期の本決算を出し直した会社（2026年12月26日の朝に直した）。中身が分割前の株数の基準のままなら、分割前の額として読む。数字はすべて作ったもの。"""
+    import generate as g
+    ev, q = [(date(2026, 9, 29), 0.5)], [{'Date': '2026-09-29', 'AdjustmentFactor': 0.5}]          # 1株→2株
+    a = {'CurPerType': 'FY', 'CurPerEn': '2026-03-31', 'CurFYEn': '2026-03-31', 'DiscDate': '2026-05-13', 'DiscTime': '15:00', 'EPS': '400', 'BPS': '4000', 'DivAnn': '160',
+         'NP': '40000000000', 'ShOutFY': '110000000', 'DocType': 'FYFinancialStatements_Consolidated_JP'}
+    same = dict(a, DiscDate='2026-11-13', BPS='3980')                                                # 訂正。1株あたりの額も株数も、分割前のまま
+    new = dict(a, DiscDate='2026-11-13', EPS='200', BPS='1990', DivAnn='80', ShOutFY='220000000')     # 分割後の基準に直して出し直した
+    for lab, st in (('分割前のまま', [a, same]), ('分割後に直した', [a, new])):
+        pay = g.payout_ratio_pct([dict(x, DivAnn='160') for x in st], ev, q)
+        eps, d1 = g.get_latest_full_year_metric_with_date(st, 'EPS'); bps, d2 = g.get_latest_full_year_metric_with_date(st, 'BPS')
+        e, b = eps * g.cumulative_adj_factor_after(q, d1), bps * g.cumulative_adj_factor_after(q, d2)
+        check(f'分割後の出し直し1：配当性向は40％（{lab}）', pay is not None and abs(pay - 40.0) < 1e-9, str(pay))
+        check(f'分割後の出し直し2：いまの基準の1株利益は200円・1株純資産は1,990円（{lab}）', abs(e - 200) < 1e-9 and abs(b - 1990) < 1e-9, f'{e} {b}')
+        cap = g.estimate_market_cap_oku(st, q, 3000.0)
+        check(f'分割後の出し直し3：時価総額は 3,000円 × 2.2億株 ＝ 6,600億円（{lab}）', abs(cap - 6600.0) < 1e-6, str(cap))
+    c = dict(same, ShOutFY='', NP='')
+    check('分割後の出し直し4：株数が分からないときは、開示の日のまま', g._basis_date(c, [a, c]) == date(2026, 11, 13), str(g._basis_date(c, [a, c])))
+    i = dict(a, DiscDate='2026-11-13', EPS='300', NP='30000000000')                                   # 国際会計基準での出し直し（利益は変わるが、株数は同じ）
+    check('分割後の出し直し5：利益が変わっても、株数が同じなら、分割前の基準', g._basis_date(i, [a, i]) == date(2026, 5, 13) and g._basis_date(i, [a, i], shares=True) == date(2026, 5, 13))
+    check('分割後の出し直し6：1回しか出していない期は、開示の日', g._basis_date(a, [a]) == date(2026, 5, 13))
+
+
 def test_stmts_cache_saved_at():
     import generate as g
     importlib.reload(g)
@@ -747,6 +770,7 @@ if __name__ == '__main__':
     test_wrong_year_label()
     test_payout_same_year()
     test_d1_revision()
+    test_reissue_after_split()
     test_split_year_forecast()
     test_reissued_fy()
     test_stmts_cache_saved_at()

@@ -965,6 +965,7 @@ def calculate_valuation_history(
             continue
         fin_timeline.append({
             'date': d,
+            'basis': _basis_date(s, statements),
             'eps_raw': eps_raw,
             'bps_raw': bps_raw,
         })
@@ -995,7 +996,7 @@ def calculate_valuation_history(
             continue
 
         # 分割調整: その時点から最新までの累積分割係数で調整
-        adj = cumulative_adj_factor_after(quotes_sorted, latest['date'])
+        adj = cumulative_adj_factor_after(quotes_sorted, latest['basis'])
         eps_adj = latest['eps_raw'] * adj if latest['eps_raw'] is not None else None
         bps_adj = latest['bps_raw'] * adj if latest['bps_raw'] is not None else None
 
@@ -1396,8 +1397,7 @@ def build_financials_history(
             continue
         if ends and (ends[0] - period_end).days > FY_BREAK_DAYS:      # 前の上場の時期・同じコードの前の会社（2026年12月25日）
             continue
-        disc_date = parse_date(s.get('DiscDate')) or period_end
-        adj = cumulative_adj_factor_after(quotes_sorted, disc_date) if quotes_sorted else 1.0
+        adj = cumulative_adj_factor_after(quotes_sorted, _basis_date(s, statements) or period_end) if quotes_sorted else 1.0
 
         np_val = safe_float(s.get('NP'))
         eq_val = safe_float(s.get('Eq'))
@@ -1483,6 +1483,35 @@ def _sorted_fy_statements(statements: list[dict[str, Any]]) -> list[dict[str, An
     fy_list = [s for s in statements if s.get('CurPerType') in ('FY', '4Q')]
     fy_list.sort(key=lambda s: (parse_date(s.get('CurPerEn')) or date.min, _disc_key(s)), reverse=True)
     return fy_list
+
+
+def _basis_date(s: dict[str, Any], statements: list[dict[str, Any]], shares: bool = False) -> date | None:
+    """決算短信 s の1株あたりの額（shares=True なら期末の株数）が、いつの株数の基準か。この日より後の分割・併合で、いまの基準に直す。
+
+    ふつうは開示の日。ただし、出し直した決算短信（訂正など）は、分割・併合の効力日のあとに開示しても、中身は最初に出したときの株数の基準のまま載る
+    ことがある（2026年12月26日に見つけた。同じ期なら、あとで開示した方を使うように直したとき、開示の日だけで決めていて、2社の1株利益を分割後の額と取り違えた）。
+    同じ期の最初の開示と、株数（1株あたりの額なら 純利益÷1株利益、株数なら期末の株数）が同じなら、最初の開示の日を使う。
+    """
+    own = parse_date(s.get('DiscDate')) or parse_date(s.get('CurPerEn'))
+    typ = lambda x: 'FY' if x.get('CurPerType') in ('FY', '4Q') else x.get('CurPerType')
+
+    def count(x: dict[str, Any], total: bool) -> float | None:
+        if total:
+            v = safe_float(x.get('ShOutFY'))
+            return v if v else None
+        np_, eps = safe_float(x.get('NP')), safe_float(x.get('EPS'))
+        return np_ / eps if np_ and eps else None
+
+    same = [x for x in statements if typ(x) == typ(s) and x.get('CurPerEn') == s.get('CurPerEn') and not _is_forecast_revision(x)
+            and (count(x, True) is not None or count(x, False) is not None)]
+    if len(same) < 2:
+        return own
+    first = min(same, key=_disc_key)
+    for total in ((True, False) if shares else (False, True)):
+        a, b = count(s, total), count(first, total)
+        if a is not None and b is not None:
+            return (parse_date(first.get('DiscDate')) or own) if abs(a / b - 1.0) <= 0.05 else own
+    return own
 
 
 def _recent_fy_statements(statements: list[dict[str, Any]], back: int = 1) -> list[dict[str, Any]]:
@@ -1700,13 +1729,12 @@ def get_latest_full_year_metric_with_date(
     statements: list[dict[str, Any]], key: str,
 ) -> tuple[float | None, date | None]:
     """
-    直近 FY（なければ1つ前の FY）から (value, disclosure_date) を返す。disclosure_date は分割調整に使う。
+    直近 FY（なければ1つ前の FY）から (value, basis_date) を返す。basis_date（ふつうは開示の日。_basis_date）は分割調整に使う。
     """
     for s in _recent_fy_statements(statements):
         v = safe_float(s.get(key))
         if v is not None:
-            d = parse_date(s.get('DiscDate')) or parse_date(s.get('CurPerEn'))
-            return v, d
+            return v, _basis_date(s, statements, shares=key == 'ShOutFY')
     return None, None
 
 
@@ -1940,8 +1968,7 @@ def payout_ratio_pct(
     eps = safe_float(fy.get('EPS')) if fy else None
     if fy is None or eps is None or eps <= 0:
         return None
-    disc = parse_date(fy.get('DiscDate')) or parse_date(fy.get('CurPerEn'))
-    eps_adj = eps * cumulative_adj_factor_after(quotes_sorted, disc)
+    eps_adj = eps * cumulative_adj_factor_after(quotes_sorted, _basis_date(fy, statements))
     same = actual_dps_adjusted(fy, events)          # 期の途中で分割・併合した期と、年間配当が空欄の期は None
     if same is not None:
         return same / eps_adj * 100.0
@@ -1955,7 +1982,7 @@ def payout_ratio_pct(
         if raw is not None:
             v = actual_dps_adjusted(s, events)
             if v is None:
-                v = raw * cumulative_adj_factor_after(quotes_sorted, parse_date(s.get('DiscDate')) or parse_date(s.get('CurPerEn')))
+                v = raw * cumulative_adj_factor_after(quotes_sorted, _basis_date(s, statements))
             return v / eps_adj * 100.0
     return None
 
@@ -2016,7 +2043,7 @@ def estimate_market_cap_oku(statements: list[dict[str, Any]], quotes_sorted: lis
         v = safe_float(s.get('ShOutFY'))
         if v is not None and v > 0:
             shares_raw = v
-            shares_date = parse_date(s.get('DiscDate')) or parse_date(s.get('CurPerEn'))
+            shares_date = _basis_date(s, statements, shares=True)
             break
     if shares_raw is None:
         # NP / EPS から逆算（結果は分割調整済みと等価。shares_date=None で係数1）
