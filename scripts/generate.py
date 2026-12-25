@@ -431,13 +431,13 @@ class JQuantsClient:
             c = _load_stmts_cache()
             hit = c['data'].get(code)
             if hit is not None:
-                return hit
+                return fix_period_labels(hit)
             got = self.get('/v2/fins/summary', params)
-            c['data'][code] = got
+            c['data'][code] = got                 # しまうのは、届いたままの形
             if len(c['data']) % 100 == 0:
                 _save_stmts_cache(force=False)
-            return got
-        return self.get('/v2/fins/summary', params)
+            return fix_period_labels(got)
+        return fix_period_labels(self.get('/v2/fins/summary', params))
 
     # --- 決算予定 ---
 
@@ -624,9 +624,49 @@ def format_period(s: dict[str, Any]) -> str:
     return f'{year}{type_code}' if type_code else year
 
 
+def fix_period_labels(statements: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """本決算の行の「期末の日付」が、1年前になっているものを直す（2026年12月25日）。
+
+    2024年3月期の決算短信なのに、期末が 2023-03-31 と入っているような行が、対象の会社に13ある（数字は正しい期のもの）。
+    そのままだと、2024年3月期が抜けて、2023年3月期の数字が上書きされる。「次の期の始まり」（NxtFYSt）は正しいので、その前の日を期末にする。
+    ほかの17,000行あまりは、次の期の始まりが、期末の次の日と合っている。"""
+    out = []
+    for s in statements or []:
+        ns, p = parse_date(s.get('NxtFYSt')), parse_date(s.get('CurPerEn'))
+        if ns is not None and p is not None and s.get('CurPerType') in ('FY', '4Q') and not _is_forecast_revision(s):
+            end = ns - timedelta(days=1)
+            if 300 < (end - p).days < 430:
+                st = (p + timedelta(days=1)).isoformat()
+                s = {**s, 'CurPerSt': st, 'CurPerEn': end.isoformat(), 'CurFYSt': st, 'CurFYEn': end.isoformat()}
+        out.append(s)
+    return out
+
+
 # ============================================================================
 # (6) スクリーニング: 配当履歴
 # ============================================================================
+
+# 2026年12月25日（2回目の直し）：財務を20年分取るようにした（12月21日の回から）ので、昔の数字がいまの判定に混ざるようになった。
+# ・銀行・保険・国際会計基準の会社は、いまは営業利益を出していない。J-Quants には2010〜2013年3月期などの値だけが残っていて、
+#   それを「過去5期」として読み、10年以上前の減り方で落としていた（5社。うち3社には、まちがった売る合図も出した）
+# ・上場をやめて、また上場した会社と、証券コードを前の会社から引き継いだ会社は、前の時代の配当と比べていた（5社）
+# そこで、①いまの上場から続いている決算期だけを見る ②いちばん新しい期にその数字がなければ、「データなし」にする。
+FY_BREAK_DAYS = 550        # 期末と期末のあいだがこれより空いたら、そこで切る（決算期の変更でも、空くのは15か月ほどまで）
+FY_ACTUAL_KEYS = ('Sales', 'OP', 'OdP', 'NP', 'EPS', 'BPS', 'Eq', 'TA', 'DivAnn', 'ShOutFY')
+
+
+def recent_fy_ends(statements: list[dict[str, Any]]) -> list[date]:
+    """実績の出ている本決算の期末を、いちばん新しい期から切れ目なく続く分だけ返す（古い順）。予想の修正だけの行は数えない。"""
+    ends = sorted({p for s in statements if s.get('CurPerType') in ('FY', '4Q')
+                   and (p := parse_date(s.get('CurPerEn'))) is not None
+                   and any(safe_float(s.get(k)) is not None for k in FY_ACTUAL_KEYS)})
+    out = ends[-1:]
+    for p in reversed(ends[:-1]):
+        if (out[-1] - p).days > FY_BREAK_DAYS:
+            break
+        out.append(p)
+    return out[::-1]
+
 
 def extract_annual_dividends(
     statements: list[dict[str, Any]],
@@ -648,12 +688,13 @@ def extract_annual_dividends(
     # 期末の7日前がそれより前の期は、いまの基準に直せるかわからないので使わない
     # （株価の範囲の外の分割で、古い期の配当が分割前の額のまま残り「減配」に見えるのを防ぐ。例：サンドラッグ 2017年3月期）。
     events = split_events(quotes_sorted)
+    ends = set(recent_fy_ends(statements))          # いまの上場から続いている期だけ（2026年12月25日）
     by_period: dict[date, tuple[date, float, float | None]] = {}
     for s in statements:
         if s.get('CurPerType') not in ('FY', '4Q'):
             continue
         period = parse_date(s.get('CurPerEn'))
-        if period is None:
+        if period is None or period not in ends:
             continue
         if known_since is not None and period - timedelta(days=DIV_REC_DAYS) < known_since:
             continue
@@ -711,6 +752,9 @@ def extract_annual_metric(statements: list[dict[str, Any]], key: str) -> list[fl
     「過去5期」の安定の判定が3〜4期しか見ておらず、直近の期が2回あると営業利益の前期比が0％になって売る合図が立たなかった。
     配当（extract_annual_dividends）は11月6日に同じ直しをしてある。過去の検証（yield_backtest.py）の売る合図は、
     もとから「期末が違う直前の期」と比べている。
+
+    いちばん新しい期から、その数字が続いている分だけを返す（2026年12月25日。2回目の直し）。いちばん新しい期にその数字がない会社
+    （銀行・保険・国際会計基準で営業利益を出さない会社）は空のリスト＝「データなし」。途中で抜けた期があれば、その前は使わない。
     """
     by_period: dict[date, tuple[tuple[date, str, str], float]] = {}
     for s in statements:
@@ -723,7 +767,12 @@ def extract_annual_metric(statements: list[dict[str, Any]], key: str) -> list[fl
         k = _disc_key(s)
         if period not in by_period or k >= by_period[period][0]:
             by_period[period] = (k, v)
-    return [by_period[p][1] for p in sorted(by_period)]
+    out: list[float] = []
+    for p in reversed(recent_fy_ends(statements)):
+        if p not in by_period:
+            break
+        out.append(by_period[p][1])
+    return out[::-1]
 
 
 def check_stability(values: list[float]) -> bool | None:
@@ -1340,9 +1389,12 @@ def build_financials_history(
         新しい順 → 古い順、最大 n 件
     """
     rows: list[tuple[date, dict[str, Any]]] = []
+    ends = recent_fy_ends(statements)
     for s in statements:
         period_end = parse_date(s.get('CurPerEn'))
         if period_end is None:
+            continue
+        if ends and (ends[0] - period_end).days > FY_BREAK_DAYS:      # 前の上場の時期・同じコードの前の会社（2026年12月25日）
             continue
         disc_date = parse_date(s.get('DiscDate')) or period_end
         adj = cumulative_adj_factor_after(quotes_sorted, disc_date) if quotes_sorted else 1.0
@@ -1430,6 +1482,16 @@ def _sorted_fy_statements(statements: list[dict[str, Any]]) -> list[dict[str, An
     fy_list = [s for s in statements if s.get('CurPerType') in ('FY', '4Q')]
     fy_list.sort(key=lambda s: parse_date(s.get('CurPerEn')) or date.min, reverse=True)
     return fy_list
+
+
+def _recent_fy_statements(statements: list[dict[str, Any]], back: int = 1) -> list[dict[str, Any]]:
+    """_sorted_fy_statements のうち、実績の出ているいちばん新しい期と、その back 期前までの行（2026年12月25日）。
+    空欄のときに、何年も前の値（いまは営業利益を出さない会社の、10年以上前の営業利益など）を「直近」として使わないため。"""
+    ends = recent_fy_ends(statements)
+    if not ends:
+        return _sorted_fy_statements(statements)
+    first = ends[-1 - back] if len(ends) > back else ends[0]
+    return [s for s in _sorted_fy_statements(statements) if (parse_date(s.get('CurPerEn')) or date.min) >= first]
 
 
 def cumulative_adj_factor_after(
@@ -1585,10 +1647,10 @@ def get_latest_full_year_metric(statements: list[dict[str, Any]], key: str) -> f
     """
     直近 FY 系 disclosure から指定指標を取得する (分割調整なし)。
 
-    最新 FY エントリに値が無ければ、データ欠損とみなして1つ前の FY を参照。
+    最新 FY エントリに値が無ければ、データ欠損とみなして1つ前の FY を参照（それより前へは、さかのぼらない）。
     分割調整が必要な場合は ..._with_date 版を使ってください。
     """
-    for s in _sorted_fy_statements(statements):
+    for s in _recent_fy_statements(statements):
         v = safe_float(s.get(key))
         if v is not None:
             return v
@@ -1599,9 +1661,9 @@ def get_latest_full_year_metric_with_date(
     statements: list[dict[str, Any]], key: str,
 ) -> tuple[float | None, date | None]:
     """
-    直近 FY から (value, disclosure_date) を返す。disclosure_date は分割調整に使う。
+    直近 FY（なければ1つ前の FY）から (value, disclosure_date) を返す。disclosure_date は分割調整に使う。
     """
-    for s in _sorted_fy_statements(statements):
+    for s in _recent_fy_statements(statements):
         v = safe_float(s.get(key))
         if v is not None:
             d = parse_date(s.get('DiscDate')) or parse_date(s.get('CurPerEn'))
@@ -1782,7 +1844,7 @@ def forecast_dps_v3(statements: list[dict[str, Any]], events: list[tuple[date, f
         s = statements[i]
         if any((safe_float(s.get(k)) or 0) > 0 and _is_future_target(s, k, latest_fy) for k in ('FDivAnn', 'NxFDivAnn')):
             return tl.get(i)
-    for s in _sorted_fy_statements(statements):   # Pass 3：直近の実績
+    for s in _recent_fy_statements(statements):   # Pass 3：直近の実績
         if safe_float(s.get('DivAnn')) is not None:
             return actual_dps_adjusted(s, events)
     return None
@@ -1827,7 +1889,7 @@ def payout_ratio_pct(
     会社の発表は40％）。こういう期は、会社が短信に載せた配当性向（PayoutRatioAnn。0.402 の形）を使い、なければ、配当金の総額÷純利益で出す。
     どちらもない期は、これまでの計算に戻す（None にすると「データなし」で通過になるため）。1株利益が0以下なら None（条件7で落ちる）。
     """
-    fys = _sorted_fy_statements(statements)
+    fys = _recent_fy_statements(statements)
     fy = next((s for s in fys if safe_float(s.get('EPS')) is not None), None)
     eps = safe_float(fy.get('EPS')) if fy else None
     if fy is None or eps is None or eps <= 0:
@@ -1904,7 +1966,7 @@ def estimate_market_cap_oku(statements: list[dict[str, Any]], quotes_sorted: lis
     """時価総額（億円）＝ 値段 × 発行済株式数（分割を直す）。分からなければ 0。process_stock と同じ計算。"""
     latest_np_for_shares = get_latest_full_year_metric(statements, 'NP')
     shares_raw, shares_date = (None, None)
-    for s in _sorted_fy_statements(statements):
+    for s in _recent_fy_statements(statements):
         v = safe_float(s.get('ShOutFY'))
         if v is not None and v > 0:
             shares_raw = v
@@ -2120,11 +2182,12 @@ def process_stock(
     # 2026年11月6日：実績の年間配当は「期末の7日前」の基準で直す（V3）。期の途中で分割・併合した期は使わない
     div_history_by_year: dict[int, float] = {}
     _dh_disc: dict[int, date] = {}
+    _fy_ends = set(recent_fy_ends(statements))
     for s in statements:
         if s.get('CurPerType') not in ('FY', '4Q'):
             continue
         d = parse_date(s.get('CurPerEn'))
-        if d is None:
+        if d is None or d not in _fy_ends:
             continue
         v = actual_dps_adjusted(s, split_ev)
         disc_d = parse_date(s.get('DiscDate')) or d

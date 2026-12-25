@@ -318,6 +318,53 @@ def test_same_period_once():
     check('数え5：あとの開示が空欄なら、前の開示の値を残す', g.extract_annual_metric(st3, 'OP')[-1] == 80.0)
 
 
+def test_old_figures_not_used():
+    """2026年12月25日（2回目）：昔の数字を、いまの判定に使わない。数字は作ったもの。"""
+    import generate as g
+    ys = range(2010, 2027)
+    # 銀行の形：営業利益は2010〜2013年3月期だけにあり、そのあとは空欄。売上と純利益はずっとある
+    op = {2010: 300, 2011: 400, 2012: 250, 2013: 199}
+    bank = [_fy(f'{y}-03-31', f'{y}-05-15', OP=op.get(y), Sales=1000 + y, NP=100 + y, EPS=10, BPS=100, DivAnn=y - 2000) for y in ys]
+    v = g.extract_annual_metric(bank, 'OP')
+    check('昔1：営業利益を出さなくなった会社は「データなし」（13年前の減り方で落とさない）', v == [] and g.check_stability(v) is None, str(v))
+    e, why = g.check_emergency_exit('9999', g.extract_annual_dividends(bank), v)
+    check('昔2：13年前の営業利益で、売る合図を出さない', not e and not why, str(why))
+    check('昔3：画面の「直近の営業利益」に、13年前の値を出さない', g.get_latest_full_year_metric(bank, 'OP') is None)
+    check('昔4：純利益は、これまでどおり全部の期', len(g.extract_annual_metric(bank, 'NP')) == 17 and g.get_latest_full_year_metric(bank, 'NP') == 2126.0)
+    # 1つ前の期までは、さかのぼる
+    one = [_fy('2025-03-31', '2025-05-10', ShOutFY=1000, EPS=10), _fy('2026-03-31', '2026-05-10', EPS=11)]
+    check('昔5：いちばん新しい期が空欄なら、1つ前の期の値は使う', g.get_latest_full_year_metric(one, 'ShOutFY') == 1000.0)
+    # 上場をやめて、また上場した会社・同じコードの前の会社：6年空いている
+    re = [_fy('2013-03-31', '2013-05-10', NP=10, DivAnn=50), _fy('2014-03-31', '2014-05-10', NP=10, DivAnn=60),
+          _fy('2020-12-31', '2021-02-10', NP=20, DivAnn=20), _fy('2021-12-31', '2022-02-10', NP=20, DivAnn=22), _fy('2022-12-31', '2023-02-10', NP=20, DivAnn=25)]
+    d = g.extract_annual_dividends(re)
+    check('昔6：再上場の前の配当とは比べない', d == [20.0, 22.0, 25.0] and g.check_dividend_history(d, '9999')[0] is True and len(g.extract_annual_metric(re, 'NP')) == 3, str(d))
+    # 決算期の変更（3月期 → 12月期。9か月の期）は、続いているとみる
+    ch = [_fy('2024-03-31', '2024-05-10', NP=10), _fy('2024-12-31', '2025-02-10', NP=8), _fy('2025-12-31', '2026-02-10', NP=11)]
+    check('昔7：決算期の変更では切らない', g.extract_annual_metric(ch, 'NP') == [10.0, 8.0, 11.0])
+    # 予想の修正だけの行（まだ終わっていない期）は、期に数えない
+    fc = ch + [{**_fy('2026-12-31', '2026-08-10'), 'DocType': 'EarnForecastRevision', 'FNP': '12'}]
+    check('昔8：予想の修正だけの行は、期に数えない', g.extract_annual_metric(fc, 'NP') == [10.0, 8.0, 11.0])
+
+
+def test_wrong_year_label():
+    """2026年12月25日：期末が1年前になっている本決算の行を直す（次の期の始まりと合わせる）。数字は作ったもの。"""
+    import generate as g
+    a = _fy('2023-03-31', '2023-05-10', NP=100, DivAnn=50, NxtFYSt='2023-04-01')
+    b = {**_fy('2023-03-31', '2024-05-10', NP=70, DivAnn=40, NxtFYSt='2024-04-01'), 'CurPerSt': '2022-04-01', 'CurFYSt': '2022-04-01'}   # 本当は2024年3月期
+    c = _fy('2025-03-31', '2025-05-10', NP=90, DivAnn=40, NxtFYSt='2025-04-01')
+    f = g.fix_period_labels([a, b, c])
+    check('札1：次の期の始まりの前の日を、期末にする', [s['CurPerEn'] for s in f] == ['2023-03-31', '2024-03-31', '2025-03-31']
+          and f[1]['CurFYEn'] == '2024-03-31' and f[1]['CurPerSt'] == '2023-04-01', str([s['CurPerEn'] for s in f]))
+    check('札2：3つの期が3つに数えられる（減配も見える）', g.extract_annual_metric(f, 'NP') == [100.0, 70.0, 90.0]
+          and g.check_dividend_history(g.extract_annual_dividends(f), '9999')[0] is False)
+    check('札3：もとの行は書き換えない', b['CurPerEn'] == '2023-03-31')
+    r = _fy('2023-03-31', '2024-05-10', no='9', NP=99, NxtFYSt='2023-04-01')                 # あとから出た本物の訂正
+    check('札4：あとから出た訂正の行は、そのまま', g.fix_period_labels([r])[0]['CurPerEn'] == '2023-03-31')
+    n = _fy('2023-03-31', '2023-05-10', NP=99)
+    check('札5：次の期の始まりが空欄なら、そのまま', g.fix_period_labels([n])[0] is n)
+
+
 def test_payout_same_year():
     """2026年12月25日：配当性向は、同じ期の配当と1株利益で出す。数字は作ったもの。"""
     import generate as g
@@ -646,6 +693,8 @@ if __name__ == '__main__':
     test_frozen_fingerprint()
     test_frozen_v2_start()
     test_same_period_once()
+    test_old_figures_not_used()
+    test_wrong_year_label()
     test_payout_same_year()
     test_d1_revision()
     test_stmts_cache_saved_at()
