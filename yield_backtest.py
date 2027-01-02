@@ -2648,7 +2648,31 @@ SZ_PARTS.update({
     "long_bank3": ("bk_lx,bk_big,bk_l500,bk_nofin", "0,6,12,24"),
     "long_bank4": ("bk_lx,bk_big,bk_l500,bk_nofin," + ",".join(f"bk_r{i_:02d}" for i_ in range(1, 13)), "0"),
 })
-SZ_SHORT = {"bk_lx": "F 直した読者版", "bk_s": "F1 ①だけ直す", "bk_d": "F2 ②だけ直す", "bk_big": "F-Z1 組の中は大きい順", "bk_l500": "F-Z3 大型・中型だけ",
+# ── 2027年1月3日：note の決まりを簡単にする3つ（余ったお金は現金のまま・揃え直しをしない・持つ社数）を20年分で確かめる（long_simple）。
+#   計画は note_simple_plan_2027-01-03（結果を見る前に保存）。どれも直した読者版 F（bk_lx）の上に載せる。値を変えて探すことはしない ──
+_SP_NE = {k_: v_ for k_, v_ in _BK_LX.items() if k_ != "etf_idle"}
+_SP_3M = dict(capital_fix=3_000_000, grid_ramps=[0])
+VARIANTS.update({
+    "sp_c": _lab_rule("SC F＋余ったお金は現金のまま", **_SP_NE),
+    "sp_nr": _lab_rule("SNR F＋揃え直しをしない", **dict(_BK_LX, rebalance=None)),
+    "sp_cn": _lab_rule("SCN F＋余ったお金は現金のまま・揃え直しもしない", **dict(_SP_NE, rebalance=None)),
+    "sp_n8": _lab_rule("SN8 F＋最大8社", **dict(_BK_LX, max_names=8, target_names=6)),
+    "sp_n12": _lab_rule("SN12 F＋最大12社", **dict(_BK_LX, max_names=12, target_names=9)),
+    "sp_n30": _lab_rule("SN30 F＋最大30社", **dict(_BK_LX, max_names=30, target_names=22.5)),
+    "sp_o": _lab_rule("SO F を300万円・1株単位で", **dict(_BK_LX, odd_lot=True, **_SP_3M)),
+    "sp_oc": _lab_rule("SOC SO＋余ったお金は現金のまま", **dict(_SP_NE, odd_lot=True, **_SP_3M)),
+    "sp_ocn": _lab_rule("SOCN SOC＋揃え直しもしない", **dict(_SP_NE, odd_lot=True, rebalance=None, **_SP_3M)),
+    "sp_h": _lab_rule("SH F を300万円・100株単位で", **dict(_BK_LX, **_SP_3M)),
+    "sp_hc": _lab_rule("SHC SH＋余ったお金は現金のまま", **dict(_SP_NE, **_SP_3M)),
+})
+SZ_PARTS.update({
+    "long_simple1": ("bk_lx,sp_c,sp_nr,sp_cn", "0,6,12,24"),
+    "long_simple2": ("bk_lx,sp_n8,sp_n12,sp_n30", "0,6,12,24"),
+    "long_simple3": ("sp_o,sp_oc,sp_ocn,sp_h,sp_hc", "0"),
+})
+SZ_SHORT = {"sp_c": "C 余りは現金", "sp_nr": "NR 揃え直しなし", "sp_cn": "CN 現金・揃え直しなし", "sp_n8": "N8 最大8社", "sp_n12": "N12 最大12社", "sp_n30": "N30 最大30社",
+            "sp_o": "O 300万・1株", "sp_oc": "OC O＋現金", "sp_ocn": "OCN O＋現金・揃え直しなし", "sp_h": "H 300万・100株", "sp_hc": "HC H＋現金",
+            "bk_lx": "F 直した読者版", "bk_s": "F1 ①だけ直す", "bk_d": "F2 ②だけ直す", "bk_big": "F-Z1 組の中は大きい順", "bk_l500": "F-Z3 大型・中型だけ",
             "bk_nofin": "F-N 金融を買わない（参考）", "bk_k3": "F-K3 同じ業種は3社まで", "bk_k2": "F-K2 同じ業種は2社まで", "bk_kf": "F-KF 金融をまとめ、どの業種も5社まで",
             "au_lx": "L_x 読者版（いまの決まり）", "au_mg3": "M_g3 本番に近い形", "sz_big": "Z1 組の中は大きい順", "sz_small": "Z2 組の中は小さい順（逆）",
             "sz_l500": "Z3 大型・中型だけ", "sz_s1": "Z4 小さい側だけ（逆）", "sz_allbig": "Z5 組を使わず大きい順",
@@ -12732,6 +12756,9 @@ def long_size_report(gf: pd.DataFrame, cond_cols: list, spans, panel: pd.DataFra
     print("  多少の差 … 平均の差 −0.3pt 以上・いちばん悪い差 −2.0pt 以上・評価額の平均の差 −0.3pt 以上")
     res = {}
     base_n = "bk_lx" if (bank and part != "long_bank1") else "au_lx"
+    if part.startswith("long_simple"):
+        print("  ここから long_simple（2027年1月3日。計画は note_simple_plan_2027-01-03）。比べる相手は、1・2 は直した読者版 F、3 は O（300万円・1株単位・余りは1306）")
+        base_n = "sp_o" if part == "long_simple3" else "bk_lx"
     base = VARIANTS[base_n]["label"]
     for pn_, ws_ in (("一度も見ていない期間（〜2018年7月）", os_), ("最近（2018年8月〜）", rs_)):
         g_ = gf[gf["期間"].isin(ws_)]
@@ -12755,6 +12782,8 @@ def long_size_report(gf: pd.DataFrame, cond_cols: list, spans, panel: pd.DataFra
                 continue
             ln_ = (f"    {SZ_SHORT.get(n_, n_):<28}{s_['cl']:>7.1f}％{s_['mn']:>9.1f}％{s_['ev']:>7.1f}％{s_['dd']:>8.1f}％{s_['div']:>8.2f}％"
                    f"{h_['平均保有銘柄'].mean():>6.1f}{h_['1306比率'].mean():>6.0f}％{s_['emg']:>9.2f}回")
+            if part.startswith("long_simple"):
+                ln_ += f"  現金{h_['現金比率'].mean() if '現金比率' in h_.columns else float('nan'):.0f}％ "
             if n_ != base_n and base in pl.columns:
                 d_, dm_ = (pl[L_] - pl[base]).dropna(), (pm[L_] - pm[base]).dropna()
                 j_, jm_ = _ln_cat(d_), _ln_cat(dm_)
@@ -24416,7 +24445,7 @@ def main() -> int:
         if getattr(args, "long_size", ""):
             for lb_ in lbs_:
                 panels[lb_] = add_size_columns(panels[lb_])
-                if args.long_size.startswith("long_bank"):
+                if args.long_size.startswith(("long_bank", "long_simple")):
                     panels[lb_] = add_bank_columns(store, panels[lb_])
         if getattr(args, "val_exit", False):
             # 2026年12月6日：PER・PBR・利回りを、その会社の過去の水準と比べた列（期間で切る前に足す）
