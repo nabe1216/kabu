@@ -1,5 +1,5 @@
 {
-"generated_at": "2026-12-29T13:14:21+09:00",
+"generated_at": "2027-01-02T11:42:48+09:00",
 "rows": [
 {
 "code": "9934",
@@ -1210,6 +1210,50 @@
 "ex120": null,
 "tx120": null,
 "name": "ＴＡＫＡＲＡ　＆　ＣＯＭＰＡＮＹ"
+},
+{
+"code": "192A",
+"disc": "2026-12-28",
+"buy": "2026-12-29",
+"q": "FY",
+"fy": "2027-05",
+"prev": 50.0,
+"prev_src": "前の予想",
+"new": 100.0,
+"chg": 1.0,
+"split": false,
+"status": "範囲の外",
+"ret60": null,
+"ctl60": null,
+"ex60": null,
+"tx60": null,
+"ret120": null,
+"ctl120": null,
+"ex120": null,
+"tx120": null,
+"name": "インテグループ"
+},
+{
+"code": "9778",
+"disc": "2026-12-29",
+"buy": "2026-12-30",
+"q": "FY",
+"fy": "2027-02",
+"prev": 60.0,
+"prev_src": "前の予想",
+"new": 120.0,
+"chg": 1.0,
+"split": false,
+"status": "範囲の外",
+"ret60": null,
+"ctl60": null,
+"ex60": null,
+"tx60": null,
+"ret120": null,
+"ctl120": null,
+"ex120": null,
+"tx120": null,
+"name": "昴"
 }
 ]
 }
